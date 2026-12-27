@@ -1,0 +1,3163 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>다이스 RPG: 7지역 레이드</title>
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+KR:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0c1017;
+    --panel: #141b26;
+    --panel-2: #1b2433;
+    --line: rgba(255,255,255,0.09);
+    --text: #eef2f8;
+    --muted: #93a1b8;
+    --r1: #64748b;
+    --r2: #3b82f6;
+    --r3: #f59e0b;
+    --hp: #ef4444;
+    --shield: #38bdf8;
+    --heal: #22c55e;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0;
+    background: radial-gradient(circle at 20% 0%, #1a2438 0%, var(--bg) 52%);
+    color: var(--text);
+    font-family: "Noto Sans KR", "Inter", system-ui, sans-serif;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+  .tnum { font-variant-numeric: tabular-nums; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; }
+  .panel-2 { background: var(--panel-2); border: 1px solid var(--line); border-radius: 12px; }
+  .rare-1 { border: 1.5px solid rgba(148,163,184,0.38); background: linear-gradient(180deg, rgba(100,116,139,0.12), rgba(20,27,38,0.95)); }
+  .rare-2 { border: 1.5px solid rgba(59,130,246,0.72); background: linear-gradient(180deg, rgba(59,130,246,0.16), rgba(20,27,38,0.95)); box-shadow: 0 0 12px rgba(59,130,246,0.16); }
+  .rare-3 { border: 1.5px solid rgba(245,158,11,0.88); background: linear-gradient(180deg, rgba(245,158,11,0.2), rgba(20,27,38,0.96)); box-shadow: 0 0 16px rgba(245,158,11,0.24); }
+  .rare-0 { border: 1.5px solid rgba(168,85,247,0.72); background: linear-gradient(180deg, rgba(168,85,247,0.18), rgba(20,27,38,0.96)); }
+  .die-btn {
+    width: 48px; height: 48px; border-radius: 12px; font-weight: 800; font-size: 20px;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: #232f42; border: 1.5px solid rgba(255,255,255,0.14); color: #fff;
+    transition: transform .1s ease, background .12s ease, border-color .12s ease;
+    cursor: pointer; user-select: none;
+  }
+  .die-btn:active { transform: scale(0.92); }
+  .die-chip {
+    width: 46px; height: 46px; border-radius: 11px; font-weight: 800; font-size: 19px;
+    display: inline-flex; flex-direction: column; align-items: center; justify-content: center;
+    background: #f8fafc; color: #0f172a; border: 2px solid #cbd5e1; position: relative;
+    cursor: pointer; transition: transform .12s ease, box-shadow .12s ease;
+  }
+  .die-chip.selected { transform: translateY(-4px) scale(1.06); border-color: #38bdf8; box-shadow: 0 0 0 3px rgba(56,189,248,0.45); }
+  .die-chip.frozen { background: #cffafe; border-color: #06b6d4; color: #0e7490; }
+  .die-chip.burned { background: #ffedd5; border-color: #f97316; color: #9a3412; }
+  .die-chip.used { opacity: 0.35; cursor: default; transform: none; }
+  @keyframes shake {
+    0%,100% { transform: translateX(0); }
+    20% { transform: translateX(-8px); }
+    40% { transform: translateX(8px); }
+    60% { transform: translateX(-5px); }
+    80% { transform: translateX(5px); }
+  }
+  .shake { animation: shake 0.42s ease; }
+  @keyframes floatUp {
+    0% { opacity: 0; transform: translate(-50%, 8px) scale(0.9); }
+    20% { opacity: 1; transform: translate(-50%, -10px) scale(1.1); }
+    100% { opacity: 0; transform: translate(-50%, -56px) scale(0.95); }
+  }
+  .dmg-pop {
+    position: absolute; left: 50%; top: 28%; pointer-events: none; z-index: 30;
+    font-weight: 900; font-size: 32px; text-shadow: 0 4px 16px rgba(0,0,0,0.8);
+    animation: floatUp 1.05s ease-out forwards;
+  }
+  .btn {
+    border-radius: 10px; font-weight: 600; font-size: 13px; padding: 8px 13px;
+    border: 1px solid rgba(255,255,255,0.12); background: #222e40; color: #eef2f8;
+    cursor: pointer; transition: background .12s, transform .08s; display: inline-flex; align-items: center; gap: 6px;
+  }
+  .btn:hover { background: #2c3b52; }
+  .btn:active { transform: scale(0.97); }
+  .btn-primary { background: #2563eb; border-color: #3b82f6; color: #fff; }
+  .btn-primary:hover { background: #1d4ed8; }
+  .btn-amber { background: #d97706; border-color: #f59e0b; color: #fff; }
+  .btn-amber:hover { background: #b45309; }
+  .btn-green { background: #059669; border-color: #10b981; color: #fff; }
+  .btn-green:hover { background: #047857; }
+  .btn-red { background: #dc2626; border-color: #ef4444; color: #fff; }
+  .btn-red:hover { background: #b91c1c; }
+  .btn:disabled { opacity: 0.42; cursor: not-allowed; }
+  .toast-wrap { position: fixed; top: 14px; right: 14px; z-index: 100; display: flex; flex-direction: column; gap: 8px; max-width: 340px; }
+  .toast {
+    background: rgba(15,23,42,0.96); border: 1px solid rgba(255,255,255,0.16);
+    padding: 10px 14px; border-radius: 12px; font-size: 13px; box-shadow: 0 10px 24px rgba(0,0,0,0.45);
+  }
+  .modal-bg {
+    position: fixed; inset: 0; background: rgba(4,7,12,0.78); backdrop-filter: blur(4px);
+    z-index: 80; display: flex; align-items: center; justify-content: center; padding: 14px;
+  }
+  .modal-box {
+    width: 100%; max-width: 720px; max-height: 90vh; overflow-y: auto;
+    background: #131a25; border: 1px solid rgba(255,255,255,0.14); border-radius: 18px; padding: 18px;
+  }
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.18); border-radius: 99px; }
+</style>
+</head>
+<body>
+<div id="toastWrap" class="toast-wrap"></div>
+<div id="app"></div>
+<div id="modalRoot"></div>
+<input type="file" id="importJsonInput" accept="application/json" class="hidden">
+
+<script>
+// ===================== GAME DATA (v3 COMPLETE) =====================
+const STATUS_META = {
+  frozen: { name: '빙결', color: 'bg-cyan-500/20 text-cyan-300 border-cyan-400/40', desc: '최대 눈 1개 고정(1)' },
+  burn:   { name: '발화', color: 'bg-orange-500/20 text-orange-300 border-orange-400/40', desc: '사용 카드 다음 턴 잠금' },
+  seal:   { name: '봉인', color: 'bg-purple-500/20 text-purple-300 border-purple-400/40', desc: '다음 턴 주사위 -1' },
+  fury:   { name: '분노', color: 'bg-rose-500/20 text-rose-300 border-rose-400/40', desc: '다음 카드 1장 2회 발동' },
+  evade:  { name: '회피', color: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40', desc: '직접 피해 1회 무효' },
+  poison: { name: '중독', color: 'bg-lime-500/20 text-lime-300 border-lime-400/40', desc: '턴 종료 고정 피해 +4/스택' },
+  bleed:  { name: '출혈', color: 'bg-red-500/20 text-red-300 border-red-400/40', desc: '피격 시 고정 추가 +3/스택' },
+  stun:   { name: '마비', color: 'bg-yellow-500/20 text-yellow-300 border-yellow-400/40', desc: '행동불가(주사위 1개 반납 해제)' }
+};
+
+const CLASSES = [
+  { id:'sniper', name:'저격수', role:'고위험 단일 딜', gimmick:'공격 카드에 눈 6 투입 시 피해 1.5배 + 자신 피해 10',
+    cards:[
+      { id:'cls_sniper1', name:'스나이퍼 샷', type:'C', rarity:0, slots:0, req:{count:1, max:4}, desc:'눈×3 단일 피해', eff:'dmgEye3' },
+      { id:'cls_sniper2', name:'정밀 조준', type:'C', rarity:0, slots:0, req:{count:2, sumMin:8}, desc:'적 1명 18 피해(회피 시 +6)', eff:'sniperAim' }
+    ]},
+  { id:'deserter', name:'탈영병', role:'재굴림 딜러', gimmick:'턴당 1회 전체/2개 재굴림(그 턴 S카드 불가)',
+    cards:[
+      { id:'cls_des1', name:'K2 단발 사격!', type:'C', rarity:0, slots:0, req:{count:1, min:3}, desc:'고정 14 단일 피해', eff:'dmg14' },
+      { id:'cls_des2', name:'전술 점사', type:'C', rarity:0, slots:0, req:{count:2, same:true}, desc:'같은 눈 2개 · 20 피해', eff:'dmg20' }
+    ]},
+  { id:'explorer', name:'탐험가', role:'구간 조작', gimmick:'주사위 2개를 [1,2]/[3,4]/[5,6] 구간으로 재굴림',
+    cards:[
+      { id:'cls_exp1', name:'함정 해체', type:'C', rarity:0, slots:0, req:{count:1}, desc:'자신 상태이상 1 해제 + 8 피해', eff:'cleanseDmg8' },
+      { id:'cls_exp2', name:'유물 탐색', type:'C', rarity:0, slots:0, req:{count:2, sumMin:7}, desc:'파티 +10C + 10 피해', eff:'coin10Dmg10' }
+    ]},
+  { id:'doctor', name:'의사', role:'광역 회복·부활', gimmick:'턴당 1회 잉여 눈 소모 시 파티 전체 6~9 회복',
+    cards:[
+      { id:'cls_doc1', name:'응급 처치', type:'C', rarity:0, slots:0, req:{count:1}, desc:'아군 1명 눈×2+4 회복', eff:'healEye2_4' },
+      { id:'cls_doc2', name:'응급 수혈', type:'C', rarity:0, slots:0, req:{count:2, sumMin:10}, desc:'파티 전체 16 회복 + 보호막 +10', eff:'heal16Shield10' }
+    ]},
+  { id:'cleric', name:'성직자', role:'주사위 교환', gimmick:'턴당 1회 내 주사위와 아군 주사위 즉시 교환',
+    cards:[
+      { id:'cls_clr1', name:'축복의 빛', type:'C', rarity:0, slots:0, req:{count:1, min:3}, desc:'파티 8 회복 + 자신 회피', eff:'heal8Evade' },
+      { id:'cls_clr2', name:'정화의 종', type:'C', rarity:0, slots:0, req:{count:2, sumRange:[6,9]}, desc:'아군 상태이상 2개 해제', eff:'cleanse2' }
+    ]},
+  { id:'cyborg', name:'사이보그', role:'목표 합 잭팟', gimmick:'CPU 합 12 정확 일치 시 잭팟(전체 10 피해+회복 8)',
+    cards:[
+      { id:'cls_cyb1', name:'오버클럭', type:'C', rarity:0, slots:0, req:{count:1, max:5}, desc:'눈+4 피해(고눈 보너스)', eff:'dmgEyePlus4' },
+      { id:'cls_cyb2', name:'리액터 방출', type:'C', rarity:0, slots:0, req:{count:2, sumRange:[10,12]}, desc:'보스/적 전체 11 피해', eff:'dmg11Break1' }
+    ]},
+  { id:'tank', name:'중갑병', role:'탱커·잔여 눈', gimmick:'턴 종료 시 미사용 주사위 1개당 파티 보호막 +3',
+    cards:[
+      { id:'cls_tnk1', name:'방패 밀치기', type:'C', rarity:0, slots:0, req:{count:1, max:4}, desc:'7 피해 + 파티 보호막 +5', eff:'dmg7Shield5' },
+      { id:'cls_tnk2', name:'철벽 태세', type:'C', rarity:0, slots:0, req:{count:2, sumMax:5}, desc:'파티 보호막 +14', eff:'shield14' }
+    ]},
+  { id:'alchemist', name:'연금술사', role:'저눈 누적', gimmick:'눈 1·2 입력 시 촉매 +1(3스택 폭발: 10피해+10회복)',
+    cards:[
+      { id:'cls_alc1', name:'산성 플라스크', type:'C', rarity:0, slots:0, req:{count:1, max:3}, desc:'6 피해 + 중독 1스택', eff:'dmg6Poison1' },
+      { id:'cls_alc2', name:'황금 물약', type:'C', rarity:0, slots:0, req:{count:2, sumMax:4}, desc:'파티 10 회복 + 보호막 4', eff:'heal10Shield4' }
+    ]},
+  { id:'commander', name:'지휘관', role:'파티 눈 콤보', gimmick:'파티 전체 동일 눈 3개↑ 제출 시 자동 +8 피해',
+    cards:[
+      { id:'cls_cmd1', name:'돌격 명령', type:'C', rarity:0, slots:0, req:{count:1, min:4}, desc:'9 피해 + 아군 분노 부여', eff:'dmg9Fury' },
+      { id:'cls_cmd2', name:'합동 포화', type:'C', rarity:0, slots:0, req:{count:2, same:true}, desc:'15 피해 + 자신 분노 1', eff:'dmg15Fury' }
+    ]},
+  { id:'pyro', name:'화염술사', role:'발화 역이용', gimmick:'자신 발화 카드 수당 피해 +4(최대 +12)',
+    cards:[
+      { id:'cls_pyr1', name:'불씨 투척', type:'C', rarity:0, slots:0, req:{count:1, min:2}, desc:'10 피해 + 발화(자가 시너지)', eff:'dmg10BurnSelf' },
+      { id:'cls_pyr2', name:'잿빛 폭연', type:'C', rarity:0, slots:0, req:{count:2, sumMin:7}, desc:'13 피해(발화 중 +6)', eff:'pyroBlast' }
+    ]},
+  { id:'shaman', name:'주술사', role:'디버프 증폭', gimmick:'대상 상태이상 1종당 피해 +3',
+    cards:[
+      { id:'cls_shm1', name:'저주 바늘', type:'C', rarity:0, slots:0, req:{count:1, max:5}, desc:'7 피해 + 출혈 1스택', eff:'dmg7Bleed1' },
+      { id:'cls_shm2', name:'역병 확산', type:'C', rarity:0, slots:0, req:{count:2, sumMin:8}, desc:'12 피해 + 중독·출혈 각 1', eff:'dmg12Dot' }
+    ]},
+  { id:'monk', name:'무도가', role:'연속 눈(스트레이트)', gimmick:'연속 눈 2개 사용 시 추가 피해 +5',
+    cards:[
+      { id:'cls_mnk1', name:'연타 장풍', type:'C', rarity:0, slots:0, req:{count:1, odd:true}, desc:'홀수 · 11 피해', eff:'dmg11' },
+      { id:'cls_mnk2', name:'나한 각법', type:'C', rarity:0, slots:0, req:{count:2, straight:true}, desc:'연속 눈 · 18 피해 + 회피', eff:'dmg18Evade' }
+    ]},
+  { id:'artillery', name:'포격수', role:'턴 적립 차징', gimmick:'포탄 누적 12↑ 시 보스 22 피해 자동 발사',
+    cards:[
+      { id:'cls_art1', name:'포탄 장전', type:'C', rarity:0, slots:0, req:{count:1, min:4}, desc:'포탄 적립 + 눈 피해', eff:'loadCannon' },
+      { id:'cls_art2', name:'소이탄 발사', type:'C', rarity:0, slots:0, req:{count:2, sumMin:9}, desc:'15 피해 + 포탄 소비 시 +10', eff:'fireCannon' }
+    ]},
+  { id:'judge', name:'심판관', role:'극단 눈(1·6) 특화', gimmick:'눈 1·6 제출 시 파티 +3C 및 약점 표식(+3)',
+    cards:[
+      { id:'cls_jdg1', name:'단죄의 망치', type:'C', rarity:0, slots:0, req:{count:1, vals:[1,6]}, desc:'1 또는 6 · 15 피해', eff:'dmg15' },
+      { id:'cls_jdg2', name:'천칭의 선고', type:'C', rarity:0, slots:0, req:{count:2, pair:[1,6]}, desc:'1과 6 · 18 피해 + 파티 6 회복', eff:'dmg18Heal6' }
+    ]},
+  { id:'mirror', name:'거울술사', role:'주사위 복제·반사', gimmick:'이전 턴·아군 눈 1개를 복사해 트레이에 추가',
+    cards:[
+      { id:'cls_mir1', name:'반사 일격', type:'C', rarity:0, slots:0, req:{count:1}, desc:'눈+6 피해(고눈 5+면 +4)', eff:'mirrorStrike' },
+      { id:'cls_mir2', name:'쌍둥이 거울', type:'C', rarity:0, slots:0, req:{count:2, same:true}, desc:'16 피해 + 파티 보호막 +6', eff:'dmg16Shield6' }
+    ]},
+  { id:'chrono', name:'시계공', role:'주사위 이월 저장', gimmick:'미사용 주사위 최대 2개를 다음 턴으로 이월 저장',
+    cards:[
+      { id:'cls_chr1', name:'태엽 타격', type:'C', rarity:0, slots:0, req:{count:1, min:2}, desc:'눈×2+3 피해', eff:'dmgEye2Plus3' },
+      { id:'cls_chr2', name:'시간 가속', type:'C', rarity:0, slots:0, req:{count:2, sumMin:7}, desc:'14 피해 + 다음 턴 주사위 +1', eff:'dmg14ExtraDie' }
+    ]}
+];
+
+// Full 64-card catalog (v3 exact)
+const CARD_CATALOG = [
+  // 1. 공격 (12)
+  { id:'c01', name:'쌍단검', cat:'공격', type:'M', rarity:1, slots:1, req:{count:1, max:3}, desc:'눈+1 피해(턴당 2회)', eDesc:'눈+2 피해(최대 4)', uses:2, dmgBase:'eye+1', dmgE:'eye+2', eReq:{count:1, max:4} },
+  { id:'c02', name:'작은 검', cat:'공격', type:'M', rarity:1, slots:1, req:{count:1, max:4}, desc:'눈+4 피해', eDesc:'최대 제한 해제', dmgBase:'eye+4', dmgE:'eye+4', eReq:{count:1} },
+  { id:'c03', name:'정밀 쇠뇌', cat:'공격', type:'M', rarity:1, slots:1, req:{countdown:12}, desc:'누적 12 → 14 피해', eDesc:'카운트 9 → 14 피해', dmgBase:14, dmgE:14, eCountdown:9 },
+  { id:'c04', name:'투창', cat:'공격', type:'M', rarity:1, slots:1, req:{count:1, min:4}, desc:'11 피해', eDesc:'15 피해(최소 3)', dmgBase:11, dmgE:15, eReq:{count:1, min:3} },
+  { id:'c05', name:'대검 절단', cat:'공격', type:'M', rarity:2, slots:2, req:{count:2, sumMin:8}, desc:'19 피해', eDesc:'24 피해', dmgBase:19, dmgE:24 },
+  { id:'c06', name:'금빛 단검', cat:'공격', type:'M', rarity:2, slots:2, eSlots:1, req:{count:1, min:2}, desc:'눈+2 피해 + (눈-1) 반환(턴1회)', eDesc:'칸수 1칸 축소', uses:1, dmgBase:'eye+2', dmgE:'eye+2', returnMinus1:true },
+  { id:'c07', name:'자력 코일', cat:'공격', type:'M', rarity:2, slots:2, eSlots:1, req:{countdown:7}, desc:'누적 7 → 8(+3 누적) 피해', eDesc:'칸수 1칸 축소', dmgBase:8, dmgE:11, growth:3 },
+  { id:'c08', name:'기습 단검', cat:'공격', type:'M', rarity:2, slots:1, req:{count:1, max:2}, desc:'11 피해(저눈 특화)', eDesc:'14 피해', dmgBase:11, dmgE:14 },
+  { id:'c09', name:'전술 봉', cat:'공격', type:'M', rarity:2, slots:2, req:{count:1, even:true}, desc:'눈×2+4(눈 4면 1회 반환)', eDesc:'짝수 제한 해제', uses:1, dmgBase:'eye*2+4', dmgE:'eye*2+4', returnOn4:true, eReq:{count:1} },
+  { id:'c10', name:'수정 대검', cat:'공격', type:'M', rarity:3, slots:2, eSlots:1, req:{count:1, max:5}, desc:'눈×6 피해(전투당 1회)', eDesc:'눈×6+6 · 칸수 1칸 축소', oncePerBattle:true, dmgBase:'eye*6', dmgE:'eye*6+6' },
+  { id:'c11', name:'처형의 일격', cat:'공격', type:'M', rarity:3, slots:2, req:{count:2, sumMin:10}, desc:'26 피해(HP 50%↓ +8)', eDesc:'32 피해(HP 50%↓ +12)', dmgBase:26, dmgE:32, executeBonus:8 },
+  { id:'c12', name:'심연 참격', cat:'공격', type:'M', rarity:3, slots:2, req:{count:2, pair:[5,6]}, desc:'28 피해(방어 무시)', eDesc:'36 피해(방어 무시)', dmgBase:28, dmgE:36 },
+  // 2. 상태이상 (11)
+  { id:'c13', name:'불씨', cat:'상태이상', type:'M', rarity:1, slots:1, req:{count:1, even:true}, desc:'7 피해 + 발화', eDesc:'10 피해 + 발화', dmgBase:7, dmgE:10, apply:'burn' },
+  { id:'c14', name:'독침', cat:'상태이상', type:'M', rarity:1, slots:1, req:{count:1, max:5}, desc:'6 피해 + 중독 1', eDesc:'8 피해 + 중독 2', dmgBase:6, dmgE:8, apply:'poison', applyAmt:1, eApplyAmt:2 },
+  { id:'c15', name:'톱니 화살', cat:'상태이상', type:'M', rarity:1, slots:1, req:{count:1, min:2}, desc:'7 피해 + 출혈 1', eDesc:'10 피해 + 출혈 2', dmgBase:7, dmgE:10, apply:'bleed', applyAmt:1, eApplyAmt:2 },
+  { id:'c16', name:'억압의 눈길', cat:'상태이상', type:'S', rarity:1, slots:1, req:{count:1, min:4}, desc:'봉인(게이지 +1)', eDesc:'봉인(게이지 +2)', breakAdd:1, eBreakAdd:2 },
+  { id:'c17', name:'블리자드', cat:'상태이상', type:'M', rarity:2, slots:2, req:{count:1, max:5}, desc:'눈×2 피해 + 빙결(게이지+2)', eDesc:'눈×2+5 + 빙결', dmgBase:'eye*2', dmgE:'eye*2+5', breakAdd:2 },
+  { id:'c18', name:'전기 충격', cat:'상태이상', type:'M', rarity:2, slots:2, req:{count:2, sumMin:7}, desc:'11 피해 + 게이지 +2', eDesc:'15 피해 + 게이지 +3', dmgBase:11, dmgE:15, breakAdd:2, eBreakAdd:3 },
+  { id:'c19', name:'맹독 병', cat:'상태이상', type:'M', rarity:2, slots:1, req:{count:1, min:3}, desc:'9 피해 + 중독 2', eDesc:'12 피해 + 중독 3', dmgBase:9, dmgE:12, apply:'poison', applyAmt:2, eApplyAmt:3 },
+  { id:'c20', name:'화염 사슬', cat:'상태이상', type:'M', rarity:2, slots:2, req:{count:2, sumRange:[6,9]}, desc:'12 피해 + 출혈 1', eDesc:'16 피해 + 출혈 2', dmgBase:12, dmgE:16, apply:'bleed', applyAmt:1, eApplyAmt:2 },
+  { id:'c21', name:'절대영도', cat:'상태이상', type:'M', rarity:3, slots:2, req:{count:2, sumMin:9}, desc:'18 피해 + 게이지 +2', eDesc:'24 피해 + 게이지 +3', dmgBase:18, dmgE:24, breakAdd:2, eBreakAdd:3 },
+  { id:'c22', name:'신경 마비탄', cat:'상태이상', type:'M', rarity:3, slots:2, req:{count:2, same:true}, desc:'18 피해 + 게이지 +3', eDesc:'24 피해 + 게이지 +4', dmgBase:18, dmgE:24, breakAdd:3, eBreakAdd:4 },
+  { id:'c23', name:'혈독 폭풍', cat:'상태이상', type:'S', rarity:3, slots:1, req:{count:1, min:5}, desc:'중독 2 · 출혈 2 부여', eDesc:'중독 3 · 출혈 3 부여', apply:'poison', applyAmt:2, eApplyAmt:3, apply2:'bleed', apply2Amt:2 },
+  // 3. 광역 (10)
+  { id:'c24', name:'회오리 베기', cat:'광역', type:'M', rarity:1, slots:1, req:{count:1, min:3}, desc:'전체 7 피해', eDesc:'전체 10 피해', dmgBase:7, dmgE:10 },
+  { id:'c25', name:'마력 캐논', cat:'광역', type:'M', rarity:1, slots:1, req:{countdown:20}, desc:'누적 20 → 18 피해', eDesc:'카운트 12 → 18 피해', dmgBase:18, dmgE:18, eCountdown:12 },
+  { id:'c26', name:'파편 수류탄', cat:'광역', type:'M', rarity:1, slots:2, req:{count:2, sumMin:5}, desc:'전체 9 피해', eDesc:'전체 13 피해', dmgBase:9, dmgE:13 },
+  { id:'c27', name:'화염 파도', cat:'광역', type:'M', rarity:2, slots:2, req:{count:2, sumMin:7}, desc:'전체 13 피해', eDesc:'전체 17 피해 + 발화', dmgBase:13, dmgE:17 },
+  { id:'c28', name:'서리 폭풍', cat:'광역', type:'M', rarity:2, slots:2, req:{count:2, sumMin:8}, desc:'전체 12 피해 + 게이지+1', eDesc:'전체 16 피해 + 게이지+2', dmgBase:12, dmgE:16, breakAdd:1, eBreakAdd:2 },
+  { id:'c29', name:'연쇄 번개', cat:'광역', type:'M', rarity:2, slots:1, req:{count:1, min:5}, desc:'14 피해(연쇄 보너스)', eDesc:'19 피해', dmgBase:14, dmgE:19 },
+  { id:'c30', name:'지진 강타', cat:'광역', type:'M', rarity:2, slots:2, req:{count:2, evenAll:true}, desc:'짝수 2개 · 16 피해', eDesc:'22 피해', dmgBase:16, dmgE:22 },
+  { id:'c31', name:'유성우', cat:'광역', type:'M', rarity:3, slots:2, req:{count:2, sumMin:10}, desc:'전체 24 피해', eDesc:'전체 31 피해', dmgBase:24, dmgE:31 },
+  { id:'c32', name:'심판의 불꽃', cat:'광역', type:'M', rarity:3, slots:2, req:{count:2, same:true}, desc:'전체 25 피해 + 출혈 1', eDesc:'전체 33 피해 + 출혈 2', dmgBase:25, dmgE:33, apply:'bleed', applyAmt:1 },
+  { id:'c33', name:'엑조드 파이어', cat:'광역', type:'공통', rarity:3, slots:0, req:{countdown:225}, desc:'파티 잉여 주사위 30 피해', eDesc:'상시 고정(강화 불가)', isCommon:true, dmgBase:30, dmgE:30 },
+  // 4. 주사위 조작 (11)
+  { id:'c34', name:'상승', cat:'주사위 조작', type:'S', rarity:1, slots:1, req:{count:1, max:5}, desc:'선택 주사위 눈 +1', eDesc:'눈 +2 증가', diceMod:'up1', eDiceMod:'up2' },
+  { id:'c35', name:'하락', cat:'주사위 조작', type:'S', rarity:1, slots:1, req:{count:1, min:2}, desc:'선택 주사위 눈 -1', eDesc:'눈 -1 + 보호막 4', diceMod:'down1', shieldBase:0, shieldE:4 },
+  { id:'c36', name:'락픽', cat:'주사위 조작', type:'S', rarity:1, slots:1, req:{count:1}, desc:'아무 눈 → 4로 변경', eDesc:'아무 눈 → 5로 변경', diceMod:'set4', eDiceMod:'set5' },
+  { id:'c37', name:'스패너', cat:'주사위 조작', type:'S', rarity:1, slots:1, req:{count:1}, desc:'홀짝 전환(+1/-1)', eDesc:'눈 +1 또는 짝수 4', diceMod:'parity' },
+  { id:'c38', name:'뒤집개', cat:'주사위 조작', type:'S', rarity:2, slots:1, req:{count:1}, desc:'눈 반전(1↔6, 2↔5, 3↔4)', eDesc:'반전 + 파티 +3 피해', diceMod:'flip', dmgE:3 },
+  { id:'c39', name:'쪼개기', cat:'주사위 조작', type:'S', rarity:2, slots:1, req:{count:1, min:2}, desc:'눈 2개로 분할', eDesc:'분할 + 보호막 4', diceMod:'split', shieldE:4 },
+  { id:'c40', name:'복제', cat:'주사위 조작', type:'S', rarity:2, slots:1, req:{count:1, max:5}, desc:'선택 주사위 동일 복사', eDesc:'6까지 복사 가능', diceMod:'dup', eReq:{count:1} },
+  { id:'c41', name:'재시도 버튼', cat:'주사위 조작', type:'S', rarity:2, slots:1, req:{count:1, max:2}, desc:'자신 주사위 전체 리롤', eDesc:'리롤 + 보호막 5', diceMod:'rerollAll', shieldE:5 },
+  { id:'c42', name:'완벽한 눈', cat:'주사위 조작', type:'S', rarity:3, slots:2, eSlots:1, req:{count:1}, desc:'아무 눈 → 6 고정', eDesc:'칸수 1칸 축소', diceMod:'set6' },
+  { id:'c43', name:'거울의 방', cat:'주사위 조작', type:'S', rarity:3, slots:2, req:{count:2}, desc:'높은 눈 복제 2회', eDesc:'복제 + 10 피해', diceMod:'dupHigh', dmgE:10 },
+  { id:'c44', name:'시간 정지', cat:'주사위 조작', type:'S', rarity:3, slots:2, req:{count:1, min:5}, desc:'다음 턴 보너스 +1 주사위', eDesc:'보너스 + 보호막 10', extraDie:true, shieldE:10 },
+  // 5. 회복 · 방어 · 해제 (10)
+  { id:'c45', name:'붕대 감기', cat:'회복·방어', type:'S', rarity:1, slots:1, req:{count:1}, desc:'파티 7 회복', eDesc:'파티 11 회복', healBase:7, healE:11 },
+  { id:'c46', name:'가시 방패', cat:'회복·방어', type:'S', rarity:1, slots:1, req:{count:1, max:5}, desc:'홀수 보호막 / 짝수 피해', eDesc:'최대 5 제한 해제', thornShield:true, eReq:{count:1} },
+  { id:'c47', name:'해독제', cat:'회복·방어', type:'S', rarity:1, slots:1, req:{count:1, max:4}, desc:'상태이상 1개 해제', eDesc:'해제 + 5 회복', cleanse:1, healE:5 },
+  { id:'c48', name:'연막탄', cat:'회복·방어', type:'S', rarity:1, slots:1, req:{count:1, min:2}, desc:'자신 회피 1회', eDesc:'회피 + 보호막 5', evadeSelf:true, shieldE:5 },
+  { id:'c49', name:'치유의 비', cat:'회복·방어', type:'S', rarity:2, slots:2, req:{count:2, sumMin:6}, desc:'아군 전체 7 회복', eDesc:'아군 전체 10 회복', healAll:7, healAllE:10 },
+  { id:'c50', name:'강철 장벽', cat:'회복·방어', type:'S', rarity:2, slots:1, req:{count:1, min:4}, desc:'파티 보호막 +13', eDesc:'파티 보호막 +18', shieldBase:13, shieldE:18 },
+  { id:'c51', name:'정화의 샘', cat:'회복·방어', type:'S', rarity:2, slots:1, req:{count:1, min:3}, desc:'파티 상태이상 2 해제', eDesc:'해제 + 전체 4 회복', cleanse:2, healAllE:4 },
+  { id:'c52', name:'수호의 맹세', cat:'회복·방어', type:'S', rarity:2, slots:2, req:{count:2, sumRange:[5,8]}, desc:'파티 보호막 +10 + 회피', eDesc:'보호막 +15 + 회피', shieldBase:10, shieldE:15, evadeSelf:true },
+  { id:'c53', name:'성스러운 성배', cat:'회복·방어', type:'S', rarity:3, slots:2, req:{count:2, sumMin:8}, desc:'전체 14 회복 + 해제 1', eDesc:'전체 18 회복 + 해제 2', healAll:14, healAllE:18, cleanse:1 },
+  { id:'c54', name:'불굴의 방벽', cat:'회복·방어', type:'S', rarity:3, slots:2, req:{count:2, same:true}, desc:'파티 보호막 +24 + 회피', eDesc:'파티 보호막 +30 + 회피', shieldBase:24, shieldE:30, evadeSelf:true },
+  // 6. 파티 연계 · 하이리스크 (10)
+  { id:'c55', name:'부메랑', cat:'파티 연계', type:'M', rarity:1, slots:1, req:{count:1}, desc:'눈×2 피해(자해 눈)', eDesc:'자해 3 고정', dmgBase:'eye*2', dmgE:'eye*2', selfDmgEye:true },
+  { id:'c56', name:'응원가', cat:'파티 연계', type:'S', rarity:1, slots:1, req:{count:1, min:3}, desc:'자신 다음 피해 +4', eDesc:'파티 보호막 +5 + 다음 +4', dmgBuff:4, shieldE:5 },
+  { id:'c57', name:'동전 줍기', cat:'파티 연계', type:'S', rarity:1, slots:1, req:{count:1, max:2}, desc:'파티 코인 +8C', eDesc:'파티 코인 +12C', coinBase:8, coinE:12 },
+  { id:'c58', name:'광폭화 물약', cat:'파티 연계', type:'S', rarity:2, slots:1, req:{count:1, min:4}, desc:'자신 분노 1회 부여', eDesc:'분노 + 5 피해', grantFury:true, dmgE:5 },
+  { id:'c59', name:'영혼 공명', cat:'파티 연계', type:'M', rarity:2, slots:2, req:{count:2, sumMin:7}, desc:'14 피해(완료자 2↑ 시 +6)', eDesc:'18 피해(+8)', dmgBase:14, dmgE:18, coopBonus:6 },
+  { id:'c60', name:'과부하 사격', cat:'파티 연계', type:'M', rarity:2, slots:1, req:{count:1, min:5}, desc:'16 피해 + 자신 발화', eDesc:'20 피해 + 자신 발화', dmgBase:16, dmgE:20, selfBurn:true },
+  { id:'c61', name:'희생의 방패', cat:'파티 연계', type:'S', rarity:2, slots:1, req:{count:1, max:5}, desc:'HP -10, 보호막 +18', eDesc:'HP -8, 보호막 +24', selfDmg:10, shieldBase:18, shieldE:24 },
+  { id:'c62', name:'도박사의 한 수', cat:'파티 연계', type:'M', rarity:3, slots:2, req:{count:2, sumMin:10}, desc:'32 피해(합 10+)', eDesc:'40 피해(합 9+)', dmgBase:32, dmgE:40, eReq:{count:2, sumMin:9} },
+  { id:'c63', name:'전술 재가동', cat:'파티 연계', type:'S', rarity:3, slots:2, req:{count:2, same:true}, desc:'잠긴/사용 카드 1장 초기화', eDesc:'초기화 + 보호막 8', resetCard:true, shieldE:8 },
+  { id:'c64', name:'최후의 일격', cat:'파티 연계', type:'M', rarity:3, slots:2, req:{count:2, sumMin:10}, desc:'30 피해(HP 30%↓ 45)', eDesc:'36 피해(HP 40%↓ 55)', dmgBase:30, dmgE:36, lowHpBonus:15 }
+  ,
+  // 7. 다이시 던전 영감 확장 팩 (36장: ★16 / ★★11 / ★★★9 → 총 100장)
+  // ★ 일반 (16)
+  { id:'c65', name:'홀짝 단검', cat:'단일 공격', type:'M', rarity:1, slots:1, req:{count:1}, desc:'홀수 눈+3 / 짝수 보호막+3', eDesc:'홀수 눈+6 / 짝수 보호막+6', dmgBase:'eye+3', dmgE:'eye+6' },
+  { id:'c66', name:'녹슨 톱날', cat:'단일 공격', type:'M', rarity:1, slots:1, req:{count:1, max:4}, desc:'눈×2 피해(최대 4)', eDesc:'눈×2+3 피해(최대 5)', dmgBase:'eye*2', dmgE:'eye*2+3', eReq:{count:1, max:5} },
+  { id:'c67', name:'모래 주머니', cat:'브레이크·견제', type:'S', rarity:1, slots:1, req:{count:1, max:3}, desc:'보호막 +6 + 브레이크 +1', eDesc:'보호막 +9 + 브레이크 +1', shieldBase:6, shieldE:9, brk:1 },
+  { id:'c68', name:'유리 송곳', cat:'상태이상', type:'M', rarity:1, slots:1, req:{count:1, exact:1}, desc:'정확히 1 → 10 피해 + 출혈 1', eDesc:'1~2 → 12 피해 + 출혈 1', dmgBase:10, dmgE:12, apply:'bleed', applyAmt:1, eReq:{count:1, max:2} },
+  { id:'c69', name:'쌍둥이 화살', cat:'단일 공격', type:'M', rarity:1, slots:1, req:{count:1, odd:true}, desc:'홀수 8 피해(턴당 2회)', eDesc:'홀수 10 피해(턴당 2회)', dmgBase:8, dmgE:10, uses:2 },
+  { id:'c70', name:'응급 연고', cat:'회복·방어', type:'S', rarity:1, slots:1, req:{count:1, even:true}, desc:'짝수 파티 6 회복', eDesc:'짝수 파티 9 회복', healAll:6, healAllE:9 },
+  { id:'c71', name:'방패 밀치기', cat:'브레이크·견제', type:'M', rarity:1, slots:1, req:{count:1, min:2}, desc:'6 피해 + 보호막 +4', eDesc:'9 피해 + 보호막 +6', dmgBase:6, dmgE:9, shieldBase:4, shieldE:6 },
+  { id:'c72', name:'주사위 뒤집개', cat:'주사위 조작', type:'S', rarity:1, slots:1, req:{count:1}, desc:'눈을 7-눈으로 뒤집기', eDesc:'뒤집기 + 피해 4', diceMod:'flip', dmgE:4 },
+  { id:'c73', name:'불씨 튕기기', cat:'상태이상', type:'M', rarity:1, slots:1, req:{count:1, max:5}, desc:'눈+2 피해 + 중독 1', eDesc:'눈+4 피해 + 중독 1', dmgBase:'eye+2', dmgE:'eye+4', apply:'poison', applyAmt:1 },
+  { id:'c74', name:'소박한 부적', cat:'회복·방어', type:'S', rarity:1, slots:1, req:{count:1, max:3}, desc:'파티 보호막 +8', eDesc:'파티 보호막 +12', shieldBase:8, shieldE:12 },
+  { id:'c75', name:'가벼운 잽', cat:'단일 공격', type:'M', rarity:1, slots:1, req:{count:1, max:3}, desc:'5 피해 + 눈-1 반환(턴1)', eDesc:'7 피해 + 눈-1 반환(턴1)', dmgBase:5, dmgE:7, retMinus1:true },
+  { id:'c76', name:'행운의 주사위', cat:'파티 연계', type:'S', rarity:1, slots:1, req:{count:1, exact:6}, desc:'코인 +14C + 보호막 +6', eDesc:'5~6 코인 +16C + 보호막 +8', coinBase:14, coinE:16, shieldBase:6, shieldE:8, eReq:{count:1, min:5} },
+  { id:'c77', name:'독바른 침', cat:'상태이상', type:'M', rarity:1, slots:1, req:{count:1, even:true}, desc:'중독 2 부여', eDesc:'중독 2 + 5 피해', apply:'poison', applyAmt:2, dmgE:5 },
+  { id:'c78', name:'조약돌 투척', cat:'단일 공격', type:'M', rarity:1, slots:1, req:{count:1}, desc:'눈+3 피해(최대 2회)', eDesc:'눈+5 피해(최대 2회)', dmgBase:'eye+3', dmgE:'eye+5', uses:2 },
+  { id:'c79', name:'연습용 방패', cat:'회복·방어', type:'S', rarity:1, slots:1, req:{count:1}, desc:'보호막 +눈+2', eDesc:'보호막 +눈+5', shieldBase:'eye+2', shieldE:'eye+5' },
+  { id:'c80', name:'기름 붓기', cat:'상태이상', type:'S', rarity:1, slots:1, req:{count:1, max:4}, desc:'출혈 2 + 브레이크 +1', eDesc:'출혈 2 + 브레이크 +1 + 4 피해', apply:'bleed', applyAmt:2, brk:1, dmgE:4 },
+  // ★★ 고급 (11)
+  { id:'c81', name:'카운트다운 폭탄', cat:'광역', type:'M', rarity:2, slots:2, req:{countdown:10}, desc:'누적 10 → 26 폭발 피해', eDesc:'누적 8 → 30 폭발 피해', dmgBase:26, dmgE:30 },
+  { id:'c82', name:'황혼의 쌍검', cat:'단일 공격', type:'M', rarity:2, slots:2, req:{count:2, sumRange:[7,9]}, desc:'18 피해 + 출혈 1', eDesc:'23 피해 + 출혈 2', dmgBase:18, dmgE:23, apply:'bleed', applyAmt:1 },
+  { id:'c83', name:'반사 방벽', cat:'회복·방어', type:'S', rarity:2, slots:2, req:{count:2, same:true}, desc:'파티 보호막 +16 + 8 피해', eDesc:'파티 보호막 +22 + 12 피해', shieldBase:16, shieldE:22, dmgBase:8, dmgE:12 },
+  { id:'c84', name:'짝수의 메아리', cat:'단일 공격', type:'M', rarity:2, slots:1, req:{count:1, even:true}, desc:'짝수 눈×2+4 피해', eDesc:'짝수 눈×2+8 피해', dmgBase:'eye*2+4', dmgE:'eye*2+8' },
+  { id:'c85', name:'홀수의 철퇴', cat:'브레이크·견제', type:'M', rarity:2, slots:1, req:{count:1, odd:true}, desc:'홀수 눈+8 피해 + 브레이크 +1', eDesc:'홀수 눈+12 피해 + 브레이크 +1', dmgBase:'eye+8', dmgE:'eye+12', brk:1 },
+  { id:'c86', name:'기적의 구급함', cat:'회복·방어', type:'S', rarity:2, slots:2, req:{count:2, sumMin:7}, desc:'파티 9 회복 + 상태이상 1 해제', eDesc:'파티 13 회복 + 해제 2', healAll:9, healAllE:13, cleanse:1 },
+  { id:'c87', name:'맹독 플라스크', cat:'상태이상', type:'M', rarity:2, slots:1, req:{count:1, min:4}, desc:'중독 2 + 8 피해', eDesc:'중독 3 + 12 피해', apply:'poison', applyAmt:2, dmgBase:8, dmgE:12 },
+  { id:'c88', name:'정밀 조준경', cat:'파티 연계', type:'S', rarity:2, slots:1, req:{count:1, max:3}, desc:'자신 분노 1 + 보호막 +6', eDesc:'분노 1 + 보호막 +10', grantFury:true, shieldBase:6, shieldE:10 },
+  { id:'c89', name:'충격파 해머', cat:'브레이크·견제', type:'M', rarity:2, slots:2, req:{count:2, sumMin:8}, desc:'16 피해 + 브레이크 +2', eDesc:'22 피해 + 브레이크 +2', dmgBase:16, dmgE:22, brk:2 },
+  { id:'c90', name:'주사위 분쇄기', cat:'주사위 조작', type:'S', rarity:2, slots:1, req:{count:1, min:4}, desc:'주사위 반쪽 쪼개기 + 6 피해', eDesc:'쪼개기 + 10 피해', diceMod:'split', dmgBase:6, dmgE:10 },
+  { id:'c91', name:'전리품 자석', cat:'파티 연계', type:'S', rarity:2, slots:1, req:{count:1, min:5}, desc:'코인 +18C + 6 피해', eDesc:'코인 +25C + 10 피해', coinBase:18, coinE:25, dmgBase:6, dmgE:10 },
+  // ★★★ 전설 (9)
+  { id:'c92', name:'운명의 카운트다운', cat:'광역', type:'M', rarity:3, slots:2, req:{countdown:14}, desc:'누적 14 → 48 극딜 + 브레이크 +2', eDesc:'누적 12 → 56 극딜 + 브레이크 +2', dmgBase:48, dmgE:56, brk:2 },
+  { id:'c93', name:'심연의 대검', cat:'단일 공격', type:'M', rarity:3, slots:2, req:{count:2, sumMin:9}, desc:'24 피해 + 출혈 2', eDesc:'30 피해 + 출혈 2', dmgBase:24, dmgE:30, apply:'bleed', applyAmt:2, eReq:{count:2, sumMin:8} },
+  { id:'c94', name:'별빛의 가호', cat:'회복·방어', type:'S', rarity:3, slots:2, req:{count:2, sumMin:9}, desc:'파티 10 회복 + 보호막 +10', eDesc:'파티 14 회복 + 보호막 +14', healAll:10, healAllE:14, shieldBase:10, shieldE:14 },
+  { id:'c95', name:'파괴신의 철퇴', cat:'브레이크·견제', type:'M', rarity:3, slots:2, req:{count:2, same:true}, desc:'18 피해 + 브레이크 +2', eDesc:'24 피해 + 브레이크 +2', dmgBase:18, dmgE:24, brk:2 },
+  { id:'c96', name:'절대영도 폭풍', cat:'상태이상', type:'M', rarity:3, slots:2, req:{count:2, sumMax:6}, desc:'24 피해 + 중독 3 + 출혈 2', eDesc:'30 피해 + 중독 3 + 출혈 3', dmgBase:24, dmgE:30, apply:'poison', applyAmt:3 },
+  { id:'c97', name:'황금 왕관', cat:'파티 연계', type:'S', rarity:3, slots:1, req:{count:1, exact:6}, desc:'파티 12 회복 + 보호막 +14 + 20C', eDesc:'16 회복 + 보호막 +18 + 25C', healAll:12, healAllE:16, shieldBase:14, shieldE:18, coinBase:20, coinE:25 },
+  { id:'c98', name:'기적의 시계바늘', cat:'파티 연계', type:'S', rarity:3, slots:2, req:{count:2, sumRange:[6,9]}, desc:'잠긴/사용 카드 초기화 + 분노 1', eDesc:'초기화 + 분노 1 + 10 피해', resetCard:true, grantFury:true, dmgE:10 },
+  { id:'c99', name:'태양의 창', cat:'단일 공격', type:'M', rarity:3, slots:2, req:{count:1, exact:6}, desc:'눈 6 전용 28 피해 + 회피 1', eDesc:'5~6 전용 32 피해 + 회피 1', dmgBase:28, dmgE:32, evadeSelf:true, eReq:{count:1, min:5} },
+  { id:'c100', name:'무한 주사위(1회)', cat:'광역', type:'M', rarity:3, slots:1, req:{count:1, min:4}, desc:'전투당 1회 38 피해 + 브레이크 +2', eDesc:'전투당 1회 46 피해 + 브레이크 +2', dmgBase:38, dmgE:46, brk:2, oncePerBattle:true }
+];
+
+const REGIONS = [
+  { r:1, icon:'🪨', accent:'text-stone-300 bg-stone-500/20 border-stone-400/40', name:'잊혀진 종유동', boss:'대지의 파수꾼 그로크', bossSub:'고대 석벽의 수호 거신', theme:'석화·지진', gimmick:'단단한 석화 외피 (30% 페이즈 보호막 파쇄)',
+    mobs:['이끼 낀 동굴박쥐 떼','수정갑옷 두더지','종유석 골렘 새끼','메아리 광산 트롤'],
+    baseHp:70, brk:4, dotCap:18, atkPct:0.22, aoePct:0.09, p60:'암반 낙석 (무작위 빙결 3명)', p30:'동굴 붕괴 (광역 +8 & 보호막 절반 파쇄)' },
+  { r:2, icon:'🔥', accent:'text-orange-300 bg-orange-500/20 border-orange-400/40', name:'잿빛 용광로', boss:'용철의 거신 이그니스', bossSub:'꺼지지 않는 심층 대장로', theme:'발화·과열', gimmick:'과열로 (매 턴 1명 발화 압박)',
+    mobs:['석탄 슬라임 군락','풀무질 고블린 공병','쇳물 사냥개','과열된 증기 골렘'],
+    baseHp:100, brk:5, dotCap:22, atkPct:0.24, aoePct:0.11, p60:'열기 분출 (무작위 발화 확산)', p30:'용광로 폭주 (강타 2연타 + 화상)' },
+  { r:3, icon:'❄️', accent:'text-cyan-300 bg-cyan-500/20 border-cyan-400/40', name:'서리 첨탑', boss:'백야의 여제 크라이아', bossSub:'얼어붙은 왕관의 지배자', theme:'빙결·봉인', gimmick:'영구동토 (매 턴 최고 눈 1개 빙결 압박)',
+    mobs:['얼음 송곳 정령','눈보라 늑대 우두머리','빙하 갑옷 창병','서리 거울 마도사'],
+    baseHp:215, brk:6, dotCap:26, atkPct:0.28, aoePct:0.13, p60:'혹한의 숨결 (봉인 3명)', p30:'절대영도 (전원 빙결 & 보호막 -10)' },
+  { r:4, icon:'☠️', accent:'text-lime-300 bg-lime-500/20 border-lime-400/40', name:'맹독 늪지대', boss:'부패 군주 베노무스', bossSub:'침식된 수렁의 지배자', theme:'중독·출혈', gimmick:'포자 확산 (매 턴 2명 중독 1스택)',
+    mobs:['늪지 독거머리 떼','포자 두꺼비 주술사','썩은 수액 히드라','역병 가시 식인꽃'],
+    baseHp:320, brk:6, dotCap:30, atkPct:0.32, aoePct:0.15, p60:'독안개 확산 (전원 중독 1스택)', p30:'산성 범람 (전원 출혈 + 광역)' },
+  { r:5, icon:'⚙️', accent:'text-violet-300 bg-violet-500/20 border-violet-400/40', name:'기계 요새', boss:'코어 감시자 오메가-9', bossSub:'폭주한 자동방어 중추', theme:'마비·충격', gimmick:'EMP 방어막 (30% 브레이크 한도 +1)',
+    mobs:['녹슨 정찰 드론','전격 스패너 병사','자동 포탑 Mk.IV','과부하 강철 집행자'],
+    baseHp:325, brk:7, dotCap:36, atkPct:0.46, aoePct:0.265, doomPct:0.12, doomDmgPct:0.45, p60:'전자기 펄스 (마비 2명)', p30:'과부하 레이저 (강타 2연타 + 한도 +1)' },
+  { r:6, icon:'🌙', accent:'text-fuchsia-300 bg-fuchsia-500/20 border-fuchsia-400/40', name:'황혼의 신전', boss:'타락 성녀 세라핌', bossSub:'일식 아래 선 심판의 사제', theme:'회복·저주', gimmick:'재생의 기도 (60% 페이즈 HP +5% 회복)',
+    mobs:['그림자 종지기','금빛 가면 이단심문관','타락한 석상 수호자','일식의 제사장'],
+    baseHp:370, brk:7, dotCap:42, atkPct:0.59, aoePct:0.39, doomPct:0.13, doomDmgPct:0.55, p60:'심판의 봉인 (HP +5% 회복 + 봉인 2명)', p30:'타락의 기도 (전원 발화 + 강타)' },
+  { r:7, icon:'👑', accent:'text-rose-300 bg-rose-500/20 border-rose-400/40', name:'심연의 왕좌', boss:'다이스 마스터 아스트라', bossSub:'모든 확률을 쥔 최종 설계자', theme:'모든 규칙', gimmick:'마스터의 룰 (매 턴 랜덤 상태이상 압박)',
+    mobs:['공허의 주사위 수거꾼','뒤틀린 확률의 기사','운명을 찢는 쌍둥이','심연의 룰 브레이커'],
+    baseHp:510, brk:8, dotCap:48, atkPct:0.62, aoePct:0.405, doomPct:0.15, doomDmgPct:0.57, p60:'운명 조작 (빙결 3명 + 봉인 2명)', p30:'파이널 룰 (광역 + 전원 발화)' }
+];
+
+const MISSIONS = [
+  { id:'m1', text:'이번 턴 눈 6을 3개 이상 제출', bonus:'+15C & 보스 25 피해', type:'six3' },
+  { id:'m2', text:'이번 턴 눈 1·2를 4개 이상 활용', bonus:'파티 보호막 +14', type:'low4' },
+  { id:'m3', text:'이번 턴 4명 이상 카드 2장 이상 사용', bonus:'전원 HP 10 회복', type:'active4' },
+  { id:'m4', text:'이번 턴 보스 브레이크 게이지 +3 이상 누적', bonus:'추가 게이지 +2', type:'brk3' },
+  { id:'m5', text:'이번 턴 파티 합계 피해 180 이상 달성', bonus:'보스 +40 추가 피해', type:'dmg180' }
+];
+
+const EVENTS = [
+  { title:'고대 제단의 거래', desc:'파티가 제단 앞에서 하나의 길을 선택합니다.',
+    a:{ label:'전원 HP 30% 회복', code:'heal30' }, b:{ label:'무작위 장착 카드 2장 [E] 강화', code:'upg2' } },
+  { title:'금지된 전리품 상자', desc:'위험한 기운이 감도는 황금 상자입니다.',
+    a:{ label:'다음 보스 HP +15% vs ★★★ 카드 1장 획득', code:'riskLeg' }, b:{ label:'안전하게 파티 코인 +55C', code:'safeCoin' } },
+  { title:'대장장이의 모루', desc:'장비 한계를 돌파할 기회입니다.',
+    a:{ label:'파티 보호막 +25 (다음 전투 유지)', code:'shield25' }, b:{ label:'★★★ 카드 1장 확정 판매가 환급 (+80C)', code:'cash80' } },
+  { title:'떠돌이 성직자의 축복', desc:'모두의 피로가 씻겨 내려갑니다.',
+    a:{ label:'전원 상태이상 해제 & 부활', code:'reviveAll' }, b:{ label:'다음 전투 엑조드 파이어 50% 충전', code:'exod50' } }
+];
+
+const RELICS = [
+  { id:'rel1', name:'황금 주사위', desc:'매 턴 파티 전원 코인 +2C 추가 획득' },
+  { id:'rel2', name:'부러진 시계', desc:'브레이크 발동 시 추가 피해 +35' },
+  { id:'rel3', name:'흑요석 부적', desc:'턴 시작 시 파티 기본 보호막 +8' },
+  { id:'rel4', name:'피의 계약서', desc:'파티 모든 공격 피해 +12% 증가' },
+  { id:'rel5', name:'불사조 깃털', desc:'매 지역 첫 사망 아군 1명 자동 40% 부활' },
+  { id:'rel6', name:'연금술사의 주머니', desc:'상점 리롤 비용 50% 할인' },
+  { id:'rel7', name:'증폭 프리즘', desc:'엑조드 파이어 피해 30 → 55 증가' },
+  { id:'rel8', name:'냉기의 인장', desc:'전투 시작 시 보스 브레이크 게이지 +2' },
+  { id:'rel9', name:'성스러운 성수', desc:'매 턴 종료 시 파티 전원 HP +5 회복' }
+];
+
+const SAMPLE_NAMES = ['민수','지연','현우','서아','도윤','하은','태민','수빈','지호','예린'];
+
+// ===================== STATE & SYNC =====================
+let state = null;
+// ===== [배포용 기본 Firebase URL 설정] =====
+// Netlify Drop / GitHub Pages 등에 올려 친구들에게 링크만 공유할 때,
+// 아래 databaseURL에 본인 Firebase Realtime Database 주소만 입력하면
+// 모든 친구가 별도 설정 없이 즉시 같은 방으로 접속할 수 있습니다.
+const DEFAULT_FIREBASE_CONFIG = {
+  databaseURL: 'https://dice-rpg-6199f-default-rtdb.asia-southeast1.firebasedatabase.app/',
+  apiKey: ''
+};
+
+// ===== [역할 잠금 기본 특수 코드] =====
+const DEFAULT_ACCESS_CODES = {
+  gm: 'GM-7777',
+  tv: 'TV-7777',
+  test: 'TEST-7777'
+};
+
+let viewMode = 'lobby'; // lobby | tv | gm | phone | split
+let myPlayerId = null;
+let selectedDieIdx = null;
+let audioMuted = false;
+let audioCtx = null;
+let bc = null;
+let fbConfig = null;
+let lobbySecretOpen = false;
+let lobbySecretErr = '';
+let lobbyCodeDraft = '';
+let lobbyNickDraft = '';
+let lobbySelectedClassId = null;
+let lobbyJoinErr = '';
+let fbTimer = null;
+let lastSyncTs = 0;
+
+function playSfx(type) {
+  if (audioMuted) return;
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.connect(gain); gain.connect(audioCtx.destination);
+    const now = audioCtx.currentTime;
+    if (type === 'tap') { osc.frequency.setValueAtTime(520, now); osc.frequency.exponentialRampToValueAtTime(680, now+0.06); gain.gain.setValueAtTime(0.08, now); gain.gain.exponentialRampToValueAtTime(0.001, now+0.08); osc.start(now); osc.stop(now+0.09); }
+    else if (type === 'hit') { osc.type='triangle'; osc.frequency.setValueAtTime(220, now); osc.frequency.exponentialRampToValueAtTime(75, now+0.18); gain.gain.setValueAtTime(0.18, now); gain.gain.exponentialRampToValueAtTime(0.001, now+0.2); osc.start(now); osc.stop(now+0.21); }
+    else if (type === 'break') { osc.type='sawtooth'; osc.frequency.setValueAtTime(320, now); osc.frequency.exponentialRampToValueAtTime(880, now+0.22); gain.gain.setValueAtTime(0.14, now); gain.gain.exponentialRampToValueAtTime(0.001, now+0.25); osc.start(now); osc.stop(now+0.26); }
+    else if (type === 'win') { osc.type='triangle'; osc.frequency.setValueAtTime(440, now); osc.frequency.setValueAtTime(554, now+0.12); osc.frequency.setValueAtTime(659, now+0.24); gain.gain.setValueAtTime(0.12, now); gain.gain.exponentialRampToValueAtTime(0.001, now+0.5); osc.start(now); osc.stop(now+0.52); }
+  } catch (e) {}
+}
+
+function toast(msg, tone='info') {
+  const wrap = document.getElementById('toastWrap');
+  const el = document.createElement('div');
+  const border = tone==='err'?'border-red-500/60 text-red-200':tone==='ok'?'border-emerald-500/60 text-emerald-200':tone==='warn'?'border-amber-500/60 text-amber-200':'border-sky-500/40 text-slate-100';
+  el.className = `toast ${border}`;
+  el.textContent = msg;
+  wrap.appendChild(el);
+  setTimeout(() => { el.style.opacity='0'; el.style.transition='opacity .3s'; setTimeout(()=>el.remove(), 300); }, 2800);
+}
+
+function cloneCard(cardId, enhanced=false) {
+  const base = CARD_CATALOG.find(c => c.id === cardId);
+  if (!base) return null;
+  return { ...base, uid: base.id + '_' + Math.random().toString(36).slice(2,7), enhanced, locked:false, usedCount:0, countdownProg:0, socketed:[], onceUsed:false, growthStacks:0 };
+}
+
+function getCardSlots(card) {
+  if (card.isCommon || card.type === 'C') return 0;
+  return (card.enhanced && card.eSlots) ? card.eSlots : card.slots;
+}
+
+function getCardReq(card) {
+  if (card.enhanced && card.eReq) return card.eReq;
+  if (card.req && card.req.countdown && card.enhanced && card.eCountdown) return { countdown: card.eCountdown };
+  return card.req || { count:1 };
+}
+
+function fmtReq(card) {
+  const r = getCardReq(card);
+  if (r.countdown) return `누적 ${r.countdown}`;
+  const parts = [];
+  if (r.count) parts.push(`${r.count}개`);
+  if (r.max) parts.push(`최대 ${r.max}`);
+  if (r.min) parts.push(`최소 ${r.min}`);
+  if (r.even) parts.push('짝수');
+  if (r.odd) parts.push('홀수');
+  if (r.evenAll) parts.push('짝수 2개');
+  if (r.sumMin) parts.push(`합 ${r.sumMin}+`);
+  if (r.sumMax) parts.push(`합 ${r.sumMax}↓`);
+  if (r.sumRange) parts.push(`합 ${r.sumRange[0]}~${r.sumRange[1]}`);
+  if (r.same) parts.push('같은 눈');
+  if (r.exact) parts.push(`${r.exact}·${r.exact}`);
+  if (r.straight) parts.push('연속 눈');
+  if (r.vals) parts.push(r.vals.join('/'));
+  if (r.pair) parts.push(`${r.pair[0]}·${r.pair[1]}`);
+  return parts.join(' · ') || '아무 눈';
+}
+
+function makeRoomCode() {
+  return 'DICE-' + Math.floor(1000 + Math.random()*9000);
+}
+
+function getBossForStage(region, stage, partyCount, hpMult=1, atkMult=1) {
+  const reg = REGIONS[region-1] || REGIONS[0];
+  const isBoss = stage === 5;
+  const stageScale = isBoss ? 1.0 : (0.50 + (stage-1)*0.06);
+  const maxHp = Math.round(reg.baseHp * (0.85 * Math.max(1, partyCount)) * stageScale * hpMult);
+  return {
+    name: isBoss ? reg.boss : (reg.mobs[(stage-1)%reg.mobs.length] || `${reg.name} ${stage}`),
+    bossSub: isBoss ? reg.bossSub : `${reg.name} 출몰 개체`,
+    icon: reg.icon,
+    accent: reg.accent,
+    gimmick: isBoss ? reg.gimmick : '일반 개체 (보스 기믹 없음)',
+    isBoss,
+    regionName: reg.name,
+    theme: reg.theme,
+    hp: maxHp,
+    maxHp,
+    brk: 0,
+    brkMax: isBoss ? reg.brk : Math.max(3, reg.brk - 2),
+    broken: false,
+    dotCap: Math.round(reg.dotCap * (Math.max(5, Math.min(10, partyCount)) / 9)),
+    atkPct: +(reg.atkPct * atkMult).toFixed(3),
+    aoePct: +(reg.aoePct * atkMult).toFixed(3),
+    phase60Done: false,
+    phase30Done: false,
+    doomWarn: false,
+    doomShield: 0,
+    doomJustWarned: false,
+    doomPct: reg.doomPct || 0,
+    doomDmgPct: reg.doomDmgPct || 0.34,
+    p60: reg.p60,
+    p30: reg.p30,
+    statuses: { poison:0, bleed:0, weak:0 }
+  };
+}
+
+function createInitialPlayer(name, classIdx) {
+  const cls = CLASSES[classIdx % CLASSES.length];
+  return {
+    id: 'p_' + Math.random().toString(36).slice(2,8),
+    name,
+    classId: cls.id,
+    hp: 100,
+    maxHp: 100,
+    alive: true,
+    dice: [],
+    usedDice: [],
+    diceCount: 3,
+    statuses: { frozen:false, burn:false, seal:0, fury:0, evade:0, poison:0, bleed:0, stun:false },
+    classCards: cls.cards.map(c => ({ ...c, uid: c.id + '_' + Math.random().toString(36).slice(2,6), enhanced:false, locked:false, usedCount:0, socketed:[] })),
+    inv: [], // 0/6칸 시작 (직업 전용 카드 2장만 기본 장착)
+    ready: false,
+    pendingActions: [], // queued for TV 일괄 정산
+    stats: { dmg:0, ones:0, heal:0, brk:0 },
+    catalyst: 0,
+    cannon: 0,
+    extraDieNext: false,
+    rerollUsed: false
+  };
+}
+
+function createNewRoom(code) {
+  const room = {
+    code: code || makeRoomCode(),
+    ts: Date.now(),
+    region: 1,
+    stage: 1, // 1~5 per region
+    turn: 1,
+    coins: 75,
+    tuning: { hpMult: 1.0, atkMult: 1.0 },
+    batchReport: null,
+    shield: 0,
+    exodProg: 0,
+    exodMax: 125,
+    reviveProg: 0,
+    reviveMax: 12,
+    reviveLeft: 2,
+    limitGauge: 0,
+    battleStats: { totalDmgDealt:0, totalDmgTaken:0, phasesTriggered:0 },
+    simReport: null,
+    shopUnlocked: false,
+    nextBossHpMult: 1,
+    relics: [],
+    bag: [cloneCard('c04'), cloneCard('c15'), cloneCard('c48')],
+    players: [],
+    boss: null,
+    mission: MISSIONS[0],
+    missionDone: false,
+    log: ['방이 생성되었습니다. 친구들이 방 코드로 입장하면 전투가 시작됩니다.'],
+    shop: null,
+    event: null,
+    relicChoices: null,
+    regionMvp: null,
+    lastTurnStats: { sixes:0, lows:0, activePlayers:0, brkAdded:0, totalDmg:0 }
+  };
+  room.boss = getBossForStage(1, 1, 5, 1);
+  return room;
+}
+
+function getPartyN() { return Math.max(5, Math.min(10, (state?.players?.length) || 5)); }
+function getBagMax(n) { const k = n || getPartyN(); return Math.max(10, Math.min(20, k * 2)); }
+function getExodMax(n) { const k = n || getPartyN(); return k * 25; }
+function getReviveMax(n) { const k = n || getPartyN(); return Math.max(12, Math.round(k * 2.2)); }
+function syncPartyScaling() {
+  if (!state) return;
+  const n = getPartyN();
+  state.exodMax = getExodMax(n);
+  state.reviveMax = getReviveMax(n);
+  const t = state.tuning || { hpMult:1, atkMult:1 };
+  state.boss = getBossForStage(state.region, state.stage, state.players.length || n, (state.nextBossHpMult || 1) * t.hpMult, t.atkMult);
+}
+function addSamplePlayers(targetCount=9) {
+  if (!state) state = createNewRoom();
+  const clamped = Math.max(5, Math.min(10, targetCount));
+  while (state.players.length < clamped) {
+    const takenCls = new Set(state.players.map(p => p.classId));
+    const freeIdx = CLASSES.findIndex(c => !takenCls.has(c.id));
+    const clsIdx = freeIdx !== -1 ? freeIdx : (state.players.length % CLASSES.length);
+    const takenNames = new Set(state.players.map(p => p.name));
+    const nm = SAMPLE_NAMES.find(x => !takenNames.has(x)) || `플레이어${state.players.length + 1}`;
+    const p = createInitialPlayer(nm, clsIdx);
+    state.players.push(p);
+  }
+  if (state.players.length > clamped) state.players = state.players.slice(0, clamped);
+  if (!state.players.some(p => p.id === myPlayerId)) myPlayerId = state.players[0]?.id || null;
+  syncPartyScaling();
+  logMsg(`${state.players.length}인 파티로 조정됨! (보스 HP ${state.boss.maxHp} · 가방 ${getBagMax()}칸 · 엑조드 ${state.exodMax} · 공동부활 ${state.reviveMax})`);
+  commitState();
+}
+
+function logMsg(msg) {
+  if (!state) return;
+  state.log.unshift(`[T${state.turn}] ${msg}`);
+  if (state.log.length > 40) state.log.pop();
+}
+
+function loadFbConfig() {
+  try {
+    const raw = localStorage.getItem('dice_rpg_fb_cfg');
+    if (raw) fbConfig = JSON.parse(raw);
+  } catch (e) {}
+  if ((!fbConfig || !fbConfig.databaseURL) && DEFAULT_FIREBASE_CONFIG.databaseURL) {
+    fbConfig = { ...DEFAULT_FIREBASE_CONFIG };
+  }
+}
+
+function getAccessCodes() {
+  let saved = null;
+  try {
+    const raw = localStorage.getItem('dice_rpg_access_codes');
+    if (raw) saved = JSON.parse(raw);
+  } catch (e) {}
+  const roomCodes = state?.accessCodes || {};
+  return {
+    gm: (roomCodes.gm || saved?.gm || DEFAULT_ACCESS_CODES.gm).trim().toUpperCase(),
+    tv: (roomCodes.tv || saved?.tv || DEFAULT_ACCESS_CODES.tv).trim().toUpperCase(),
+    test: (roomCodes.test || saved?.test || DEFAULT_ACCESS_CODES.test).trim().toUpperCase()
+  };
+}
+
+function saveAccessCodes() {
+  const gmVal = (document.getElementById('cfgGmCode')?.value || '').trim().toUpperCase();
+  const tvVal = (document.getElementById('cfgTvCode')?.value || '').trim().toUpperCase();
+  const testVal = (document.getElementById('cfgTestCode')?.value || '').trim().toUpperCase();
+  if (!gmVal || !tvVal || !testVal) { toast('모든 코드를 비워둘 수 없습니다.', 'err'); return; }
+  const codes = { gm: gmVal, tv: tvVal, test: testVal };
+  try { localStorage.setItem('dice_rpg_access_codes', JSON.stringify(codes)); } catch (e) {}
+  if (state) state.accessCodes = codes;
+  toast('접속 코드가 저장되었습니다!', 'ok');
+  commitState();
+}
+
+function unlockRoleByCode() {
+  const roomCode = (document.getElementById('lobbyCode')?.value || 'DICE-4821').trim().toUpperCase();
+  const inputCode = (document.getElementById('lobbySecretCode')?.value || '').trim().toUpperCase();
+  const savedRoom = loadLocal(roomCode);
+  let stored = null;
+  try { const raw = localStorage.getItem('dice_rpg_access_codes'); if (raw) stored = JSON.parse(raw); } catch (e) {}
+  const codes = {
+    gm: (savedRoom?.accessCodes?.gm || stored?.gm || DEFAULT_ACCESS_CODES.gm).trim().toUpperCase(),
+    tv: (savedRoom?.accessCodes?.tv || stored?.tv || DEFAULT_ACCESS_CODES.tv).trim().toUpperCase(),
+    test: (savedRoom?.accessCodes?.test || stored?.test || DEFAULT_ACCESS_CODES.test).trim().toUpperCase()
+  };
+  if (inputCode === codes.gm) { lobbySecretErr = ''; lobbySecretOpen = false; enterRole('gm'); }
+  else if (inputCode === codes.tv) { lobbySecretErr = ''; lobbySecretOpen = false; enterRole('tv'); }
+  else if (inputCode === codes.test) { lobbySecretErr = ''; lobbySecretOpen = false; enterRole('split'); }
+  else { lobbySecretErr = '올바른 특수 코드가 아닙니다.'; render(); }
+}
+
+function saveLocal() {
+  if (!state) return;
+  try { localStorage.setItem('dice_rpg_room_' + state.code, JSON.stringify(state)); localStorage.setItem('dice_rpg_last_code', state.code); } catch (e) {}
+}
+
+function loadLocal(code) {
+  try {
+    const raw = localStorage.getItem('dice_rpg_room_' + code);
+    return raw ? JSON.parse(raw) : null;
+  } catch (e) { return null; }
+}
+
+function initBroadcast() {
+  try {
+    if (bc) bc.close();
+    bc = new BroadcastChannel('dice_rpg_7regions');
+    bc.onmessage = (e) => {
+      const data = e.data;
+      if (data && data.type === 'state' && data.state && (viewMode === 'lobby' || !state || data.state.code === state.code)) {
+        if (data.state.ts > lastSyncTs) {
+          state = data.state;
+          lastSyncTs = state.ts;
+          render();
+        }
+      }
+    };
+  } catch (e) {}
+}
+
+function pushFirebase() {
+  if (!fbConfig || !fbConfig.databaseURL || !state) return;
+  const base = fbConfig.databaseURL.replace(/\/$/, '');
+  const url = `${base}/rooms/${encodeURIComponent(state.code)}.json${fbConfig.apiKey ? `?auth=` : ''}`;
+  fetch(url, { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify(state) })
+    .catch(() => {});
+}
+
+function startFbPolling() {
+  if (fbTimer) clearInterval(fbTimer);
+  if (!fbConfig || !fbConfig.databaseURL || !state) return;
+  fbTimer = setInterval(() => {
+    const base = fbConfig.databaseURL.replace(/\/$/, '');
+    fetch(`${base}/rooms/${encodeURIComponent(state.code)}.json`)
+      .then(r => r.json())
+      .then(data => {
+        if (data && data.ts && data.ts > lastSyncTs) {
+          state = data; lastSyncTs = data.ts; saveLocal(); render();
+        }
+      }).catch(() => {});
+  }, 2000);
+}
+
+function commitState() {
+  if (!state) return;
+  state.ts = Date.now();
+  lastSyncTs = state.ts;
+  saveLocal();
+  try { if (bc) bc.postMessage({ type:'state', state }); } catch (e) {}
+  if (fbConfig && fbConfig.databaseURL) pushFirebase();
+  render();
+}
+
+// ===================== GAMEPLAY LOGIC =====================
+function rollDiceForPlayer(p, autoRandom=true) {
+  let cnt = Math.min(7, 3 + Math.floor((state.region-1)/2));
+  if (p.statuses.seal > 0) { cnt = Math.max(2, cnt - 1); p.statuses.seal--; }
+  if (p.extraDieNext) { cnt = Math.min(7, cnt + 1); p.extraDieNext = false; }
+  p.diceCount = cnt;
+  p.usedDice = [];
+  p.pendingActions = [];
+  p.ready = false;
+  p.rerollUsed = false;
+  if (autoRandom) {
+    const rolled = Array.from({length: cnt}, () => 1 + Math.floor(Math.random()*6));
+    if (p.classId === 'chrono' && Array.isArray(p.savedDice) && p.savedDice.length > 0) {
+      rolled.push(...p.savedDice.slice(0, 2));
+      p.savedDice = [];
+    }
+    if (p.classId === 'mirror' && rolled.length < 7 && state.lastCopiedEye) {
+      rolled.push(state.lastCopiedEye);
+    }
+    p.dice = rolled.slice(0, 7);
+    if (p.statuses.frozen && p.dice.length > 0) {
+      const mx = Math.max(...p.dice);
+      const i = p.dice.indexOf(mx);
+      p.dice[i] = 1;
+      p.statuses.frozen = false;
+    }
+    p.dice.forEach(d => { if (d === 1) p.stats.ones++; });
+  } else {
+    p.dice = [];
+  }
+}
+
+function rollAllPlayers() {
+  if (!state?.players?.length) { toast('참가 중인 플레이어가 없습니다. 먼저 입장하거나 샘플 인원을 채워주세요.', 'err'); return; }
+  state.players.forEach(p => { if (p.alive) rollDiceForPlayer(p, true); });
+  state.mission = MISSIONS[(state.turn - 1) % MISSIONS.length];
+  state.missionDone = false;
+  if (state.relics.includes('rel3')) state.shield += 8;
+  logMsg(`전원 주사위를 굴렸습니다! 돌발 미션: ${state.mission.text}`);
+  playSfx('tap');
+  commitState();
+}
+
+function addManualDie(val) {
+  const p = getMe(); if (!p || !p.alive) return;
+  if (p.dice.length >= 7) { toast('최대 7개까지만 입력할 수 있습니다.', 'warn'); return; }
+  p.dice.push(val);
+  if (val === 1) p.stats.ones++;
+  playSfx('tap');
+  commitState();
+}
+
+function clearMyDice() {
+  const p = getMe(); if (!p) return;
+  p.dice = []; p.usedDice = []; selectedDieIdx = null;
+  commitState();
+}
+
+function rerollMyDice() {
+  const p = getMe(); if (!p || !p.alive) return;
+  const cnt = p.dice.length || p.diceCount || 3;
+  p.dice = Array.from({length: cnt}, () => 1 + Math.floor(Math.random()*6));
+  p.usedDice = [];
+  p.rerollUsed = true;
+  selectedDieIdx = null;
+  playSfx('tap');
+  toast('주사위를 다시 굴렸습니다.', 'ok');
+  commitState();
+}
+
+function validateCardDice(card, vals) {
+  const r = getCardReq(card);
+  if (r.countdown) return vals.length >= 1;
+  if (r.count && vals.length !== r.count) return false;
+  if (r.max && vals.some(v => v > r.max)) return false;
+  if (r.min && vals.some(v => v < r.min)) return false;
+  if (r.even && vals.some(v => v % 2 !== 0)) return false;
+  if (r.odd && vals.some(v => v % 2 === 0)) return false;
+  if (r.evenAll && vals.some(v => v % 2 !== 0)) return false;
+  if (r.vals && vals.some(v => !r.vals.includes(v))) return false;
+  if (r.exact && vals.some(v => v !== r.exact)) return false;
+  if (r.same && vals.length === 2 && vals[0] !== vals[1]) return false;
+  if (r.straight && vals.length === 2 && Math.abs(vals[0]-vals[1]) !== 1) return false;
+  if (r.pair && vals.length === 2) {
+    const s = [...vals].sort((a,b)=>a-b);
+    const t = [...r.pair].sort((a,b)=>a-b);
+    if (s[0]!==t[0] || s[1]!==t[1]) return false;
+  }
+  const sum = vals.reduce((a,b)=>a+b, 0);
+  if (r.sumMin && sum < r.sumMin) return false;
+  if (r.sumMax && sum > r.sumMax) return false;
+  if (r.sumRange && (sum < r.sumRange[0] || sum > r.sumRange[1])) return false;
+  return true;
+}
+
+function evalFormula(f, eye) {
+  if (typeof f === 'number') return f;
+  if (f === 'eye') return eye;
+  if (f === 'eye+1') return eye + 1;
+  if (f === 'eye+4') return eye + 4;
+  if (f === 'eye*2') return eye * 2;
+  if (f === 'eye*2+4') return eye * 2 + 4;
+  if (f === 'eye*2+5') return eye * 2 + 5;
+  if (f === 'eye+2') return eye + 2;
+  if (f === 'eye*5') return eye * 5;
+  if (f === 'eye*6') return eye * 6;
+  if (f === 'eye*6+6') return eye * 6 + 6;
+  return eye;
+}
+
+function tryUseCard(cardUid, isClassCard=false) {
+  const p = getMe(); if (!p || !p.alive) return;
+  if (p.statuses.stun) { toast('마비 상태입니다! 주사위 1개를 반납해 해제하세요.', 'warn'); return; }
+  const list = isClassCard ? p.classCards : p.inv;
+  const card = list.find(c => c.uid === cardUid);
+  if (!card) return;
+  if (card.locked) { toast('발화로 잠긴 카드입니다!', 'warn'); return; }
+  if (card.oncePerBattle && card.onceUsed) { toast('전투당 1회만 사용 가능합니다.', 'warn'); return; }
+  const maxUses = card.uses || 1;
+  if (!card.req?.countdown && card.usedCount >= maxUses) { toast('이번 턴 사용 완료!', 'warn'); return; }
+  if (selectedDieIdx === null || p.usedDice.includes(selectedDieIdx)) {
+    toast('먼저 위 트레이에서 사용할 주사위를 선택하세요.', 'warn'); return;
+  }
+  const val = p.dice[selectedDieIdx];
+  const r = getCardReq(card);
+
+  // Countdown accumulation
+  if (r.countdown) {
+    card.countdownProg = (card.countdownProg || 0) + val;
+    p.usedDice.push(selectedDieIdx);
+    selectedDieIdx = null;
+    if (card.countdownProg >= r.countdown) {
+      card.countdownProg = 0;
+      const dmg = (card.enhanced ? card.dmgE : card.dmgBase) + (card.growth ? card.growthStacks * card.growth : 0);
+      if (card.growth) card.growthStacks++;
+      p.pendingActions.push({ cardName: card.name, dmg, heal:0, shield:0, brk:0, vals:[val] });
+      toast(`${card.name} 발동! (+${dmg} 피해 예약)`, 'ok');
+    } else {
+      toast(`${card.name} 누적 ${card.countdownProg}/${r.countdown}`, 'info');
+    }
+    playSfx('tap');
+    commitState(); return;
+  }
+
+  // Dice manipulation S cards
+  if (card.diceMod) {
+    let ok = validateCardDice(card, [val]);
+    if (!ok) { toast(`조건 불일치: ${fmtReq(card)}`, 'err'); return; }
+    if (card.diceMod === 'up1') p.dice[selectedDieIdx] = Math.min(6, val + 1);
+    else if (card.diceMod === 'up2') p.dice[selectedDieIdx] = Math.min(6, val + 2);
+    else if (card.diceMod === 'down1') p.dice[selectedDieIdx] = Math.max(1, val - 1);
+    else if (card.diceMod === 'set4') p.dice[selectedDieIdx] = 4;
+    else if (card.diceMod === 'set5') p.dice[selectedDieIdx] = 5;
+    else if (card.diceMod === 'set6') p.dice[selectedDieIdx] = 6;
+    else if (card.diceMod === 'parity') p.dice[selectedDieIdx] = (val % 2 === 0) ? Math.max(1, val-1) : Math.min(6, val+1);
+    else if (card.diceMod === 'flip') p.dice[selectedDieIdx] = 7 - val;
+    else if (card.diceMod === 'split' && val >= 2) { p.dice[selectedDieIdx] = Math.floor(val/2); p.dice.push(Math.ceil(val/2)); }
+    else if (card.diceMod === 'dup' || card.diceMod === 'dupHigh') { if (p.dice.length < 7) p.dice.push(val); }
+    else if (card.diceMod === 'rerollAll') { p.dice = p.dice.map(() => 1 + Math.floor(Math.random()*6)); p.usedDice = []; }
+    card.usedCount++;
+    selectedDieIdx = null;
+    playSfx('tap');
+    toast(`${card.name} 효과 적용 완료!`, 'ok');
+    commitState(); return;
+  }
+
+  // 2-die socket staging
+  if (r.count === 2) {
+    card.socketed = card.socketed || [];
+    card.socketed.push({ idx: selectedDieIdx, val });
+    p.usedDice.push(selectedDieIdx);
+    selectedDieIdx = null;
+    if (card.socketed.length < 2) {
+      toast(`${card.name}: 1개 더 넣어주세요 (${card.socketed[0].val})`, 'info');
+      playSfx('tap');
+      commitState(); return;
+    }
+    const vals = card.socketed.map(s => s.val);
+    if (!validateCardDice(card, vals)) {
+      // refund dice
+      p.usedDice = p.usedDice.filter(i => !card.socketed.some(s => s.idx === i));
+      card.socketed = [];
+      toast(`조건 불일치: ${fmtReq(card)} (주사위 반환됨)`, 'err');
+      commitState(); return;
+    }
+    resolveCardEffect(p, card, vals);
+    card.socketed = [];
+    commitState(); return;
+  }
+
+  // 1-die card
+  if (!validateCardDice(card, [val])) {
+    toast(`조건 불일치: ${fmtReq(card)}`, 'err'); return;
+  }
+  p.usedDice.push(selectedDieIdx);
+  selectedDieIdx = null;
+  resolveCardEffect(p, card, [val]);
+  commitState();
+}
+
+function resolveCardEffect(p, card, vals) {
+  const eye = vals[0];
+  let dmg = 0, heal = 0, healAll = 0, shield = 0, brk = 0, coin = 0;
+  let apply = card.apply || null, applyAmt = (card.enhanced && card.eApplyAmt) ? card.eApplyAmt : (card.applyAmt || 0);
+  if (card.dmgBase !== undefined) dmg = evalFormula(card.enhanced ? card.dmgE : card.dmgBase, eye);
+  if (card.healBase) heal = card.enhanced ? card.healE : card.healBase;
+  if (card.healAll) healAll = card.enhanced ? card.healAllE : card.healAll;
+  if (card.shieldBase) shield = card.enhanced ? card.shieldE : card.shieldBase;
+  if (card.breakAdd) brk = card.enhanced ? card.eBreakAdd : card.breakAdd;
+  if (card.coinBase) coin = card.enhanced ? card.coinE : card.coinBase;
+  if (card.thornShield) { if (eye % 2 === 1) shield = eye * 2; else dmg = eye * 2; }
+  if (card.grantFury) p.statuses.fury++;
+  if (card.evadeSelf) p.statuses.evade++;
+  if (card.extraDie) p.extraDieNext = true;
+  if (card.cleanse) { p.statuses.poison = 0; p.statuses.bleed = 0; p.statuses.burn = false; }
+  if (card.selfBurn) p.statuses.burn = true;
+  if (card.selfDmg) p.hp = Math.max(1, p.hp - card.selfDmg);
+  if (card.selfDmgEye) p.hp = Math.max(1, p.hp - (card.enhanced ? 3 : eye));
+  if (card.returnMinus1 && eye >= 2 && p.dice.length < 7 && card.usedCount === 0) p.dice.push(eye - 1);
+  if (card.returnOn4 && eye === 4 && p.dice.length < 7 && card.usedCount === 0) p.dice.push(4);
+  if (card.oncePerBattle) card.onceUsed = true;
+
+  // Class signature effects
+  if (card.eff === 'dmgEye3') dmg = eye * 3;
+  else if (card.eff === 'sniperAim') dmg = p.statuses.evade > 0 ? 24 : 18;
+  else if (card.eff === 'dmg14') dmg = 14;
+  else if (card.eff === 'dmg20') dmg = 20;
+  else if (card.eff === 'cleanseDmg8') { p.statuses.poison=0; p.statuses.bleed=0; dmg=8; }
+  else if (card.eff === 'coin10Dmg10') { coin=10; dmg=10; }
+  else if (card.eff === 'healEye2_4') healAll = eye * 2 + 4;
+  else if (card.eff === 'heal16Shield10') { healAll = 16; shield = 10; }
+  else if (card.eff === 'heal8Evade') { healAll = 8; p.statuses.evade++; }
+  else if (card.eff === 'cleanse2') { state.players.forEach(x => { x.statuses.poison=0; x.statuses.bleed=0; }); }
+  else if (card.eff === 'dmgEyePlus4') dmg = eye + 4;
+  else if (card.eff === 'dmg11Break1') { dmg = 11; brk = 1; }
+  else if (card.eff === 'dmg7Shield5') { dmg = 7; shield = 5; }
+  else if (card.eff === 'shield14') shield = 14;
+  else if (card.eff === 'dmg6Poison1') { dmg = 6; apply='poison'; applyAmt=1; }
+  else if (card.eff === 'heal10Shield4') { healAll = 10; shield = 4; }
+  else if (card.eff === 'dmg9Fury') { dmg = 9; p.statuses.fury++; }
+  else if (card.eff === 'dmg15Fury') { dmg = 15; p.statuses.fury++; }
+  else if (card.eff === 'dmg10BurnSelf') { dmg = 10; p.statuses.burn = true; }
+  else if (card.eff === 'pyroBlast') dmg = 13 + (p.statuses.burn ? 6 : 0);
+  else if (card.eff === 'dmg7Bleed1') { dmg = 7; apply='bleed'; applyAmt=1; }
+  else if (card.eff === 'dmg12Dot') { dmg = 12; apply='poison'; applyAmt=1; }
+  else if (card.eff === 'dmg11') dmg = 11;
+  else if (card.eff === 'dmg18Evade') { dmg = 18; p.statuses.evade++; }
+  else if (card.eff === 'loadCannon') { p.cannon += eye; dmg = eye; if (p.cannon >= 12) { p.cannon = 0; dmg += 22; toast('포격수 포탄 자동 발사! +22', 'ok'); } }
+  else if (card.eff === 'fireCannon') { dmg = 15 + (p.cannon >= 6 ? 10 : 0); if (p.cannon >= 6) p.cannon -= 6; }
+  else if (card.eff === 'dmg15') dmg = 15;
+  else if (card.eff === 'dmg18Heal6') { dmg = 18; healAll = 6; }
+  else if (card.eff === 'mirrorStrike') dmg = eye + 6 + (eye >= 5 ? 4 : 0);
+  else if (card.eff === 'dmg16Shield6') { dmg = 16; shield = 6; }
+  else if (card.eff === 'dmgEye2Plus3') dmg = eye * 2 + 3;
+  else if (card.eff === 'dmg14ExtraDie') { dmg = 14; p.extraDieNext = true; }
+
+  // Class passives
+  if (p.classId === 'sniper' && dmg > 0 && vals.includes(6)) { dmg = Math.round(dmg * 1.5); p.hp = Math.max(1, p.hp - 10); }
+  if (p.classId === 'alchemist' && vals.some(v => v <= 2)) { p.catalyst++; if (p.catalyst >= 3) { p.catalyst = 0; dmg += 10; healAll += 10; toast('연금술사 촉매 폭발!', 'ok'); } }
+  if (p.classId === 'judge' && vals.some(v => v === 1 || v === 6)) { coin += 3; dmg += 3; }
+  if (p.classId === 'pyro' && dmg > 0 && p.statuses.burn) dmg += 4;
+  if (p.classId === 'monk' && vals.length === 2 && Math.abs(vals[0]-vals[1])===1) dmg += 5;
+  if (p.classId === 'shaman' && dmg > 0) dmg += ((state.boss.statuses.poison>0?1:0)+(state.boss.statuses.bleed>0?1:0))*3;
+  if (p.statuses.fury > 0 && (dmg > 0 || healAll > 0 || shield > 0)) {
+    dmg *= 2; healAll *= 2; shield *= 2; p.statuses.fury--;
+    toast('분노 발동! 효과 2배!', 'warn');
+  }
+  if (state.relics.includes('rel4') && dmg > 0) dmg = Math.round(dmg * 1.12);
+
+  card.usedCount++;
+  p.pendingActions.push({ cardName: card.name, dmg, heal, healAll, shield, brk, coin, apply, applyAmt, vals });
+  playSfx('hit');
+  toast(`${card.name} 대기열 등록 (피해 ${dmg}${healAll?` · 회복 ${healAll}`:''}${shield?` · 방어 ${shield}`:''})`, 'ok');
+}
+
+function clearStunWithDie() {
+  const p = getMe(); if (!p || !p.statuses.stun) return;
+  if (selectedDieIdx === null || p.usedDice.includes(selectedDieIdx)) { toast('반납할 주사위를 선택하세요.', 'warn'); return; }
+  p.usedDice.push(selectedDieIdx);
+  p.statuses.stun = false;
+  selectedDieIdx = null;
+  toast('마비 해제!', 'ok');
+  commitState();
+}
+
+function finishMyTurn() {
+  const p = getMe(); if (!p) return;
+  // Remaining dice feed Exod Fire & Tank shield
+  const unused = p.dice.filter((_, i) => !p.usedDice.includes(i));
+  const sumUnused = unused.reduce((a,b)=>a+b, 0);
+  if (p.classId === 'tank' && unused.length > 0) {
+    state.shield += unused.length * 3;
+  }
+  if (p.classId === 'chrono' && unused.length > 0) {
+    p.savedDice = [...unused].sort((a,b)=>b-a).slice(0, 2);
+  }
+  if (sumUnused > 0) {
+    state.exodProg += sumUnused;
+    toast(`잉여 주사위 합 ${sumUnused} → 엑조드 파이어 충전!`, 'info');
+  }
+  p.ready = true;
+  commitState();
+}
+
+function triggerExodFire() {
+  if (state.exodProg < state.exodMax) { toast('아직 엑조드 파이어가 충전되지 않았습니다.', 'warn'); return; }
+  state.exodProg -= state.exodMax;
+  const dmg = Math.round((state.relics.includes('rel7') ? 55 : 30) * (getPartyN() / 9));
+  applyBossDamage(dmg);
+  logMsg(`🔥 공용 카드 [엑조드 파이어] 발동! 보스에게 ${dmg} 피해!`);
+  spawnPop(`-${dmg} 🔥`, '#fb923c');
+  playSfx('break');
+  commitState();
+}
+
+function donateDieToRevive() {
+  const p = getMe(); if (!p || !p.alive) return;
+  if ((state.reviveLeft ?? 2) <= 0) { toast('이번 전투 공동 부활 횟수를 모두 사용했습니다.', 'warn'); return; }
+  if (selectedDieIdx === null || p.usedDice.includes(selectedDieIdx)) { toast('투입할 주사위를 먼저 선택하세요.', 'warn'); return; }
+  const val = p.dice[selectedDieIdx];
+  p.usedDice.push(selectedDieIdx);
+  selectedDieIdx = null;
+  state.reviveProg = (state.reviveProg || 0) + val;
+  playSfx('tap');
+  toast(`공동 부활에 눈 ${val} 투입! (${state.reviveProg}/${state.reviveMax||getReviveMax()})`, 'ok');
+  commitState();
+}
+
+function triggerSharedRevive() {
+  if ((state.reviveLeft ?? 2) <= 0) { toast('남은 공동 부활 횟수가 없습니다 (0/2).', 'warn'); return; }
+  if ((state.reviveProg || 0) < (state.reviveMax || getReviveMax())) { toast(`아직 누적 합이 ${state.reviveMax||getReviveMax()}에 도달하지 않았습니다.`, 'warn'); return; }
+  const downed = state.players.filter(p => !p.alive);
+  if (!downed.length) { toast('쓰러진 아군이 없습니다.', 'info'); return; }
+  state.reviveProg -= (state.reviveMax || 20);
+  state.reviveLeft = (state.reviveLeft ?? 2) - 1;
+  const targets = downed.slice(0, 2);
+  targets.forEach(p => { p.alive = true; p.hp = Math.round(p.maxHp * 0.5); });
+  logMsg(`✨ [공동 부활] 발동! ${targets.map(t=>t.name).join(', ')} 50% HP로 부활! (남음 ${state.reviveLeft}/2)`);
+  playSfx('win');
+  commitState();
+}
+
+function applyBossDamage(amount) {
+  if (!state.boss || amount <= 0) return;
+  let rem = amount;
+  if (state.boss.doomWarn && state.boss.doomShield > 0) {
+    const blocked = Math.min(state.boss.doomShield, rem);
+    state.boss.doomShield -= blocked;
+    rem -= blocked;
+    if (state.boss.doomShield <= 0) {
+      state.boss.doomWarn = false;
+      state.boss.doomJustWarned = false;
+      logMsg('🛡️ 보스 전멸기 쉴드 파훼 성공! 다음 턴 전멸기를 차단했습니다!');
+      toast('전멸기 쉴드 파훼 성공!', 'ok');
+      playSfx('break');
+    }
+  }
+  amount = rem;
+  const finalDmg = state.boss.broken ? Math.round(amount * 1.25) : amount;
+  state.boss.hp = Math.max(0, state.boss.hp - finalDmg);
+  const ratio = state.boss.hp / state.boss.maxHp;
+  if (state.boss.isBoss && !state.boss.phase60Done && ratio <= 0.6 && state.boss.hp > 0) {
+    state.boss.phase60Done = true;
+    state.battleStats = state.battleStats || { totalDmgDealt:0, totalDmgTaken:0, phasesTriggered:0 };
+    state.battleStats.phasesTriggered++;
+    logMsg(`⚠️ [60% 페이즈 발동] ${state.boss.p60}!`);
+    toast(`⚠️ 보스 60% 페이즈: ${state.boss.p60}`, 'warn');
+    if (state.region === 1) state.players.forEach((p,i)=>{ if (p.alive && i%3===0) p.statuses.frozen=true; });
+    else if (state.region === 2) state.players.forEach((p,i)=>{ if (p.alive && i%2===0) p.statuses.burn=true; });
+    else if (state.region === 3) state.players.forEach((p,i)=>{ if (p.alive && i<3) p.statuses.seal=(p.statuses.seal||0)+1; });
+    else if (state.region === 4) state.players.forEach(p=>{ if (p.alive) p.statuses.poison=(p.statuses.poison||0)+1; });
+    else if (state.region === 5) state.players.forEach((p,i)=>{ if (p.alive && i<2) p.statuses.stun=true; });
+    else if (state.region === 6) { const healAmt=Math.round(state.boss.maxHp*0.05); state.boss.hp=Math.min(state.boss.maxHp, state.boss.hp+healAmt); state.players.forEach((p,i)=>{ if (p.alive && i<2) p.statuses.seal=(p.statuses.seal||0)+1; }); }
+    else { state.players.forEach((p,i)=>{ if (p.alive && i%3===0) p.statuses.frozen=true; if (p.alive && i<2) p.statuses.seal=(p.statuses.seal||0)+1; }); }
+    if (state.region >= 5) { state.boss.doomWarn = true; state.boss.doomJustWarned = true; state.boss.doomShield = Math.round(state.boss.maxHp * (state.boss.doomPct || 0.1)); logMsg(`🚨 전멸기 예고 + 임시 쉴드 ${state.boss.doomShield}! 다음 턴 전까지 파훼하거나 합동기를 쓰세요!`); }
+    shakeHost();
+  }
+  if (state.boss.isBoss && !state.boss.phase30Done && ratio <= 0.3 && state.boss.hp > 0) {
+    state.boss.phase30Done = true;
+    state.battleStats = state.battleStats || { totalDmgDealt:0, totalDmgTaken:0, phasesTriggered:0 };
+    state.battleStats.phasesTriggered++;
+    logMsg(`🚨 [30% 페이즈 발동] ${state.boss.p30}!`);
+    toast(`🚨 보스 30% 페이즈: ${state.boss.p30}`, 'err');
+    if (state.region === 1) { state.shield = Math.floor(state.shield * 0.5); }
+    else if (state.region === 2) { state.players.forEach((p,i)=>{ if (p.alive && i%2===0) p.statuses.burn=true; }); }
+    else if (state.region === 3) { state.shield = Math.max(0, state.shield - 10); state.players.forEach(p=>{ if (p.alive) p.statuses.frozen=true; }); }
+    else if (state.region === 4) { state.players.forEach(p=>{ if (p.alive) p.statuses.bleed=(p.statuses.bleed||0)+1; }); }
+    else if (state.region === 5) { state.boss.brkMax += 1; }
+    else if (state.region === 6) { state.players.forEach(p=>{ if (p.alive) p.statuses.burn=true; }); }
+    else { state.players.forEach(p=>{ if (p.alive) p.statuses.burn=true; }); }
+    if (state.region >= 5) { state.boss.doomWarn = true; state.boss.doomJustWarned = true; state.boss.doomShield = Math.round(state.boss.maxHp * (state.boss.doomPct || 0.1)); logMsg(`🚨 30% 전멸기 예고 + 임시 쉴드 ${state.boss.doomShield}!`); }
+    shakeHost();
+  }
+  return finalDmg;
+}
+
+function shakeHost() {
+  const el = document.getElementById('bossCard');
+  if (el) { el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); }
+}
+
+function spawnPop(text, color='#fbbf24') {
+  const el = document.getElementById('bossCard');
+  if (!el) return;
+  const d = document.createElement('div');
+  d.className = 'dmg-pop tnum';
+  d.style.color = color;
+  d.textContent = text;
+  el.appendChild(d);
+  setTimeout(()=>d.remove(), 1100);
+}
+
+function resolvePartyTurn() {
+  if (!state?.players?.length) { toast('참가 중인 플레이어가 없어 정산할 수 없습니다.', 'err'); return; }
+  let totalDmg = 0, totalHeal = 0, totalShield = 0, totalBrk = 0, totalCoin = 0;
+  let sixes = 0, lows = 0, activePlayers = 0;
+  const eyeCounts = {1:0,2:0,3:0,4:0,5:0,6:0};
+
+  state.players.forEach(p => {
+    if (!p.alive) return;
+    if (p.pendingActions.length > 0) activePlayers++;
+    p.pendingActions.forEach(act => {
+      if (act.dmg) { const dealt = applyBossDamage(act.dmg); totalDmg += dealt; p.stats.dmg += dealt; }
+      if (act.healAll) { totalHeal += act.healAll; p.stats.heal += act.healAll; }
+      if (act.heal) { p.hp = Math.min(p.maxHp, p.hp + act.heal); p.stats.heal += act.heal; }
+      if (act.shield) totalShield += act.shield;
+      if (act.brk) { totalBrk += act.brk; p.stats.brk += act.brk; }
+      if (act.coin) totalCoin += act.coin;
+      if (act.apply && state.boss.statuses[act.apply] !== undefined) {
+        state.boss.statuses[act.apply] += (act.applyAmt || 1);
+      }
+      (act.vals || []).forEach(v => { eyeCounts[v]++; if (v===6) sixes++; if (v<=2) lows++; });
+    });
+    p.pendingActions = [];
+    p.classCards.forEach(c => { c.usedCount = 0; c.socketed = []; });
+    p.inv.forEach(c => { c.usedCount = 0; c.socketed = []; });
+  });
+
+  // Commander synergy
+  if (state.players.some(p => p.classId === 'commander' && p.alive) && Object.values(eyeCounts).some(c => c >= 3)) {
+    applyBossDamage(8); totalDmg += 8; logMsg('🎖️ 지휘관 시너지! 동일 눈 3개↑ → 보스 8 추가 피해');
+  }
+  if (totalHeal > 0) state.players.forEach(p => { if (p.alive) p.hp = Math.min(p.maxHp, p.hp + totalHeal); });
+  if (totalShield > 0) state.shield += totalShield;
+  if (totalCoin > 0) state.coins += totalCoin;
+  if (state.relics.includes('rel1')) state.coins += 2;
+
+  // Break gauge
+  if (totalBrk > 0 && !state.boss.broken) {
+    state.boss.brk += totalBrk;
+    if (state.boss.brk >= state.boss.brkMax) {
+      state.boss.broken = true;
+      state.boss.brk = 0;
+      state.boss.brkMax += 2;
+      if (state.relics.includes('rel2')) applyBossDamage(35);
+      logMsg(`💥 보스 브레이크 발동! 다음 턴 행동 취소 + 받는 피해 +25%!`);
+      playSfx('break');
+    }
+  }
+
+  // Co-op mission check
+  if (!state.missionDone) {
+    const m = state.mission;
+    if ((m.type==='six3'&&sixes>=3)||(m.type==='low4'&&lows>=4)||(m.type==='active4'&&activePlayers>=4)||(m.type==='brk3'&&totalBrk>=3)||(m.type==='dmg180'&&totalDmg>=180)) {
+      state.missionDone = true;
+      if (m.type==='six3') { state.coins+=15; applyBossDamage(25); }
+      else if (m.type==='low4') state.shield+=14;
+      else if (m.type==='active4') state.players.forEach(p=>{if(p.alive)p.hp=Math.min(p.maxHp,p.hp+10);});
+      else if (m.type==='brk3') state.boss.brk = Math.min(state.boss.brkMax, state.boss.brk+2);
+      else if (m.type==='dmg180') applyBossDamage(40);
+      logMsg(`🎉 협동 돌발 미션 달성! (${m.bonus})`);
+    }
+  }
+
+  state.battleStats = state.battleStats || { totalDmgDealt:0, totalDmgTaken:0, phasesTriggered:0 };
+  state.battleStats.totalDmgDealt += totalDmg;
+  const spentDice = Object.values(eyeCounts).reduce((a,b)=>a+b,0);
+  if (spentDice > 0) {
+    state.limitGauge = Math.min(100, (state.limitGauge || 0) + Math.round(spentDice * (2.6 / Math.max(5, state.players.length))));
+    const maxEye = Object.entries(eyeCounts).filter(([,c])=>c>0).map(([v])=>Number(v));
+    if (maxEye.length) state.lastCopiedEye = Math.max(...maxEye);
+  }
+  if (totalDmg > 0) { spawnPop(`-${totalDmg}`, '#f87171'); shakeHost(); playSfx('hit'); }
+  logMsg(`일괄 정산 완료: 총 피해 ${totalDmg} · 회복 ${totalHeal} · 보호막 +${totalShield} · 게이지 +${totalBrk}`);
+
+  if (state.boss.hp <= 0) handleVictory();
+  else commitState();
+}
+
+function runBossTurn() {
+  if (!state?.players?.length) { toast('참가 중인 플레이어가 없어 보스 턴을 진행할 수 없습니다.', 'err'); return; }
+  if (state.boss.hp <= 0) { handleVictory(); return; }
+  // DoT on boss (capped)
+  const dotDmg = Math.min(state.boss.dotCap, state.boss.statuses.poison*4 + state.boss.statuses.bleed*3);
+  if (dotDmg > 0) {
+    applyBossDamage(dotDmg);
+    logMsg(`보스 지속 피해(상한 ${state.boss.dotCap}): -${dotDmg}`);
+  }
+  if (state.boss.hp <= 0) { handleVictory(); return; }
+
+  if (state.boss.broken) {
+    state.boss.broken = false;
+    logMsg('보스가 브레이크 상태에서 회복 중이라 이번 턴 행동을 쉽니다!');
+  } else if (state.boss.doomWarn && state.boss.doomJustWarned) {
+    state.boss.doomJustWarned = false;
+    logMsg('⚠️ 보스가 전멸기를 차징 중입니다! 이번 턴 안에 쉴드를 깨거나 합동기를 발동하세요!');
+  } else if (state.boss.doomWarn) {
+    state.boss.doomWarn = false;
+    state.boss.doomShield = 0;
+    const alive = state.players.filter(p => p.alive);
+    if (alive.length > 0) {
+      const doomScale = 0.72 + (Math.max(5, Math.min(10, state.players.length)) - 5) * 0.06;
+      const doomDmg = Math.max(18, Math.round(alive[0].maxHp * (state.boss.doomDmgPct || 0.34) * doomScale) - Math.min(state.shield, 25));
+      state.shield = Math.max(0, state.shield - 25);
+      alive.forEach(p => { p.hp = Math.max(0, p.hp - doomDmg); if (p.hp===0) p.alive=false; });
+      state.battleStats.totalDmgTaken += doomDmg * alive.length;
+      logMsg(`💥 보스 전멸기 작렬! 전원 -${doomDmg} 대미지!`);
+      spawnPop(`-${doomDmg} 전원`, '#f43f5e');
+      shakeHost(); playSfx('break');
+    }
+  } else {
+    const alive = state.players.filter(p => p.alive);
+    if (alive.length > 0) {
+      const partyDmgFactor = 0.62 + (Math.max(5, Math.min(10, state.players.length)) - 5) * 0.066;
+      const aoe = Math.max(6, Math.round(alive[0].maxHp * state.boss.aoePct * partyDmgFactor));
+      let remainAoe = aoe;
+      if (state.shield > 0) {
+        const block = Math.min(state.shield, aoe);
+        state.shield -= block; remainAoe -= block;
+      }
+      state.battleStats = state.battleStats || { totalDmgDealt:0, totalDmgTaken:0, phasesTriggered:0 };
+      alive.forEach(p => {
+        if (p.statuses.evade > 0) { p.statuses.evade--; return; }
+        p.hp = Math.max(0, p.hp - remainAoe);
+        state.battleStats.totalDmgTaken += remainAoe;
+        if (p.hp === 0) p.alive = false;
+      });
+      state.limitGauge = Math.min(100, (state.limitGauge || 0) + Math.round((remainAoe / Math.max(1, alive[0].maxHp)) * 22));
+      // Single target slam x1~2
+      const slams = state.boss.isBoss ? (state.players.length >= 8 ? 2 : 1) : 1;
+      for (let i=0; i<slams; i++) {
+        const tgtPool = state.players.filter(p => p.alive);
+        if (!tgtPool.length) break;
+        const tgt = tgtPool[Math.floor(Math.random()*tgtPool.length)];
+        const sDmg = Math.round(tgt.maxHp * state.boss.atkPct * (0.72 + (Math.max(5, Math.min(10, state.players.length)) - 5) * 0.06));
+        if (tgt.statuses.evade > 0) { tgt.statuses.evade--; logMsg(`${tgt.name}이(가) 강타를 회피!`); }
+        else { tgt.hp = Math.max(0, tgt.hp - sDmg); if (tgt.hp===0) tgt.alive=false; logMsg(`보스 강타 → ${tgt.name} (-${sDmg})`); }
+      }
+      if (state.boss.isBoss) {
+        const pickAlive = () => state.players.filter(p => p.alive);
+        if (state.region === 2) { const t = pickAlive()[0]; if (t) { t.statuses.burn = true; logMsg(`🔥 용광로 기믹: ${t.name} 발화!`); } }
+        else if (state.region === 3) { const t = pickAlive()[0]; if (t) { t.statuses.frozen = true; logMsg(`❄️ 영구동토 기믹: ${t.name} 빙결!`); } }
+        else if (state.region === 4) { pickAlive().slice(0,2).forEach(t=>{ t.statuses.poison=(t.statuses.poison||0)+1; }); logMsg(`☠️ 포자 확산 기믹: 2명 중독 +1!`); }
+        else if (state.region === 7) { const t = pickAlive()[0]; if (t) { t.statuses.frozen = true; t.statuses.poison=(t.statuses.poison||0)+1; logMsg(`👑 마스터의 룰: ${t.name} 복합 압박!`); } }
+      }
+      logMsg(`보스 광역 공격! 전원 -${remainAoe} (보호막 차감 반영)`);
+      shakeHost();
+      playSfx('hit');
+    }
+  }
+  if (state.relics.includes('rel9')) state.players.forEach(p => { if (p.alive) p.hp = Math.min(p.maxHp, p.hp + 5); });
+  state.turn++;
+  state.players.forEach(p => { if (p.alive) rollDiceForPlayer(p, true); });
+  commitState();
+}
+
+function handleVictory() {
+  playSfx('win');
+  const rewardCoin = state.boss.isBoss ? (65 + state.region * 25) : (30 + state.region * 10);
+  state.coins += rewardCoin;
+  logMsg(`🏆 전투 승리! 파티 코인 +${rewardCoin}C 획득!`);
+  // Random drop card
+  const pool = CARD_CATALOG.filter(c => !c.isCommon && (state.boss.isBoss ? c.rarity >= 2 : true));
+  const drop = pool[Math.floor(Math.random()*pool.length)];
+  if (drop) {
+    if (state.bag.length < getBagMax()) { state.bag.push(cloneCard(drop.id)); logMsg(`전리품 [${drop.name}] 이(가) 공용 가방에 보관되었습니다.`); }
+    else { logMsg(`⚠️ 공용 가방(${getBagMax()}칸) 만석으로 전리품 [${drop.name}] 수령 보류! 가방을 정리하세요.`); toast(`가방 만석(${getBagMax()}칸)! 카드를 버리거나 판매하세요.`, 'warn'); }
+  }
+  if (state.stage === 2 || state.stage === 4) { state.shopUnlocked = true; logMsg(`🛒 체크포인트(${state.region}-${state.stage}) 클리어! 상점이 열렸습니다!`); }
+
+  if (state.boss.isBoss) {
+    // Build Region MVP board
+    const ps = [...state.players];
+    const topDmg = [...ps].sort((a,b)=>b.stats.dmg - a.stats.dmg)[0];
+    const topOnes = [...ps].sort((a,b)=>b.stats.ones - a.stats.ones)[0];
+    const topHeal = [...ps].sort((a,b)=>b.stats.heal - a.stats.heal)[0];
+    const topBrk = [...ps].sort((a,b)=>b.stats.brk - a.stats.brk)[0];
+    state.regionMvp = [
+      { title:'최고 폭딜러', who: topDmg?.name || '-', stat: `${topDmg?.stats.dmg||0} 피해` },
+      { title:'불운왕 (눈 1 최다)', who: topOnes?.name || '-', stat: `${topOnes?.stats.ones||0}회` },
+      { title:'힐·지원 기여왕', who: topHeal?.name || '-', stat: `${topHeal?.stats.heal||0} 회복` },
+      { title:'브레이크 주역', who: topBrk?.name || '-', stat: `+${topBrk?.stats.brk||0} 게이지` }
+    ];
+    const mvpBonus = 30 + state.region * 10;
+    state.coins += mvpBonus;
+    // Pick 3 random unowned relics
+    const avail = RELICS.filter(r => !state.relics.includes(r.id)).sort(()=>Math.random()-0.5);
+    state.relicChoices = avail.slice(0, 3);
+  }
+  commitState();
+}
+
+function advanceStage() {
+  state.regionMvp = null;
+  state.relicChoices = null;
+  state.shop = null;
+  state.event = null;
+  state.simReport = null;
+  state.battleStats = { totalDmgDealt:0, totalDmgTaken:0, phasesTriggered:0 };
+  state.shopUnlocked = false;
+  state.reviveProg = 0;
+  state.reviveLeft = 2;
+  state.turn = 1;
+  if (state.stage >= 5) {
+    if (state.region >= 7) { toast('🎉 7지역 최종 레이드 완전 클리어! 축하합니다!', 'ok'); return; }
+    state.region++;
+    state.stage = 1;
+    state.players.forEach(p => { p.maxHp = Math.min(200, p.maxHp + 20); p.alive = true; p.hp = p.maxHp; });
+    logMsg(`=== 제 ${state.region}지역 [${REGIONS[state.region-1].name}] 입장! 전원 최대 HP +20 & 완치 ===`);
+  } else {
+    state.stage++;
+  }
+  const t = state.tuning || { hpMult:1, atkMult:1 };
+  state.boss = getBossForStage(state.region, state.stage, Math.max(1, state.players.length), state.nextBossHpMult * t.hpMult, t.atkMult);
+  state.nextBossHpMult = 1;
+  state.players.forEach(p => { if (p.alive) rollDiceForPlayer(p, true); });
+  commitState();
+}
+
+function getExcludedCardIds(extraIds=[]) {
+  const set = new Set([...(state?.purchasedCardIds || []), ...extraIds]);
+  (state?.bag || []).forEach(c => { if (c?.id) set.add(c.id); });
+  (state?.players || []).forEach(p => (p.inv || []).forEach(c => { if (c?.id) set.add(c.id); }));
+  return set;
+}
+
+function getShopTierRates(region) {
+  return region <= 2 ? [75, 22, 3] : region <= 4 ? [52, 38, 10] : [30, 50, 20];
+}
+
+function pickUniqueShopCard(typePref, usedInRoll) {
+  const rates = getShopTierRates(state.region);
+  const roll = Math.random() * 100;
+  const targetRarity = roll < rates[0] ? 1 : roll < rates[0] + rates[1] ? 2 : 3;
+  const fallbackOrder = targetRarity === 1 ? [1, 2, 3] : targetRarity === 2 ? [2, 1, 3] : [3, 2, 1];
+  const excluded = getExcludedCardIds(usedInRoll);
+
+  let pool = [];
+  // Prefer matching type (M/S) & rarity order
+  for (const r of fallbackOrder) {
+    pool = CARD_CATALOG.filter(c => !c.isCommon && !excluded.has(c.id) && c.type === typePref && c.rarity === r);
+    if (pool.length) break;
+  }
+  // If type pool exhausted, pick any unowned non-common card by nearest rarity
+  if (!pool.length) {
+    for (const r of fallbackOrder) {
+      pool = CARD_CATALOG.filter(c => !c.isCommon && !excluded.has(c.id) && c.rarity === r);
+      if (pool.length) break;
+    }
+  }
+  if (!pool.length) return null;
+  const pick = pool[Math.floor(Math.random() * pool.length)];
+  usedInRoll.push(pick.id);
+  const price = pick.rarity === 1 ? 30 : pick.rarity === 2 ? 65 : 120;
+  return { card: cloneCard(pick.id), price, sold: false };
+}
+
+function openShopModal() {
+  if (!Array.isArray(state.purchasedCardIds)) state.purchasedCardIds = [];
+  const usedInRoll = [];
+  const items = [
+    pickUniqueShopCard('M', usedInRoll),
+    pickUniqueShopCard('M', usedInRoll),
+    pickUniqueShopCard('S', usedInRoll),
+    pickUniqueShopCard('S', usedInRoll)
+  ].filter(Boolean);
+  state.shop = { rerolls: 0, potionLeft: 2, enhUsed: false, items };
+  commitState();
+  showShopModal();
+}
+
+function getMe() {
+  if (!state || !state.players.length) return null;
+  return state.players.find(p => p.id === myPlayerId) || state.players[0];
+}
+
+function triggerLimitBreak() {
+  if ((state.limitGauge || 0) < 100) { toast('아직 공용 합동기가 충전되지 않았습니다.', 'warn'); return; }
+  state.limitGauge = 0;
+  const dmg = Math.round((90 + state.region * 25) * (getPartyN() / 9));
+  applyBossDamage(dmg);
+  if (state.boss.doomWarn) { state.boss.doomWarn = false; state.boss.doomShield = 0; state.boss.doomJustWarned = false; logMsg('⚡ 합동기로 보스 전멸기 차징을 강제 차단했습니다!'); }
+  else if (!state.boss.broken) state.boss.brk = Math.min(state.boss.brkMax, state.boss.brk + 2);
+  state.players.forEach(p => { if (p.alive) p.hp = Math.min(p.maxHp, p.hp + 15); });
+  logMsg(`⚡ 공용 합동기(리미트 브레이크) 발동! 보스 -${dmg} 피해 + 전원 HP +15 + 게이지 +2!`);
+  spawnPop(`-${dmg} ⚡`, '#fde047');
+  shakeHost(); playSfx('break');
+  if (state.boss.hp <= 0) handleVictory();
+  else commitState();
+}
+
+function autoPlaySinglePlayer(p) {
+  if (!p || !p.alive || p.ready) return;
+  if (!p.dice || p.dice.length === 0) rollDiceForPlayer(p, true);
+  if (p.statuses.stun) {
+    const idx = p.dice.findIndex((_, i) => !p.usedDice.includes(i));
+    if (idx !== -1) { p.usedDice.push(idx); p.statuses.stun = false; }
+  }
+  const allCards = [...p.classCards, ...p.inv].filter(c => !c.locked && !(c.oncePerBattle && c.onceUsed));
+  // Greedy sort: prioritize damage/status/heal cards
+  allCards.sort((a, b) => (b.rarity || 0) - (a.rarity || 0));
+
+  for (const card of allCards) {
+    const r = getCardReq(card);
+    if (card.diceMod) continue; // skip manual dice mods in fast auto-sim
+    const maxUses = card.uses || 1;
+    while ((r.countdown || card.usedCount < maxUses)) {
+      const availIdx = p.dice.map((v, i) => ({ v, i })).filter(x => !p.usedDice.includes(x.i));
+      if (!availIdx.length) break;
+      if (r.countdown) {
+        const pick = availIdx[0];
+        p.usedDice.push(pick.i);
+        card.countdownProg = (card.countdownProg || 0) + pick.v;
+        if (card.countdownProg >= r.countdown) {
+          card.countdownProg = 0;
+          const dmg = (card.enhanced ? card.dmgE : card.dmgBase) || 10;
+          p.pendingActions.push({ cardName: card.name, dmg, heal:0, healAll:0, shield:0, brk:0, coin:0, vals:[pick.v] });
+        }
+        break;
+      } else if (r.count === 2) {
+        let matched = null;
+        for (let a = 0; a < availIdx.length && !matched; a++) {
+          for (let b = a + 1; b < availIdx.length && !matched; b++) {
+            const vals = [availIdx[a].v, availIdx[b].v];
+            if (validateCardDice(card, vals)) matched = [availIdx[a], availIdx[b]];
+          }
+        }
+        if (!matched) break;
+        p.usedDice.push(matched[0].i, matched[1].i);
+        resolveCardEffect(p, card, [matched[0].v, matched[1].v]);
+      } else {
+        const pick = availIdx.find(x => validateCardDice(card, [x.v]));
+        if (!pick) break;
+        p.usedDice.push(pick.i);
+        resolveCardEffect(p, card, [pick.v]);
+      }
+      if (r.countdown) break;
+    }
+  }
+  const unused = p.dice.filter((_, i) => !p.usedDice.includes(i));
+  const sumUnused = unused.reduce((a, b) => a + b, 0);
+  if (p.classId === 'tank' && unused.length > 0) state.shield += unused.length * 3;
+  if (p.classId === 'chrono' && unused.length > 0) p.savedDice = [...unused].sort((a,b)=>b-a).slice(0, 2);
+  if (sumUnused > 0) state.exodProg += sumUnused;
+  p.ready = true;
+}
+
+function autoPlayAllPlayers(silent=false) {
+  state.players.forEach(p => autoPlaySinglePlayer(p));
+  if (!silent) {
+    toast('전원 자동 입력 및 스마트 슬롯팅 완료!', 'ok');
+    commitState();
+  }
+}
+
+function autoPlayOneTurn(silent=false) {
+  if (!state.boss || state.boss.hp <= 0) { if (!silent) toast('이미 전투가 종료되었습니다.', 'info'); return; }
+  autoPlayAllPlayers(true);
+  if (state.exodProg >= state.exodMax) {
+    state.exodProg -= state.exodMax;
+    const dmg = Math.round((state.relics.includes('rel7') ? 55 : 30) * (getPartyN() / 9));
+    applyBossDamage(dmg);
+    state.battleStats.totalDmgDealt += dmg;
+    logMsg(`🔥 [자동] 엑조드 파이어 발동! -${dmg}`);
+  }
+  resolvePartyTurn();
+  if (state.boss.hp > 0 && state.players.some(p => p.alive)) {
+    runBossTurn();
+  }
+  if (!silent) render();
+}
+
+function autoSimToEnd() {
+  if (!state.boss || state.boss.hp <= 0) { toast('다음 스테이지로 이동 후 실행하세요.', 'warn'); return; }
+  state.battleStats = { totalDmgDealt:0, totalDmgTaken:0, phasesTriggered:0 };
+  const startTurn = state.turn;
+  let guard = 0;
+  while (state.boss.hp > 0 && state.players.some(p => p.alive) && guard < 25) {
+    autoPlayOneTurn(true);
+    guard++;
+  }
+  const turnsUsed = Math.max(1, guard);
+  const deadCnt = state.players.filter(p => !p.alive).length;
+  const avgDpr = Math.round(state.battleStats.totalDmgDealt / turnsUsed);
+  state.simReport = {
+    result: state.boss.hp <= 0 ? '승리' : '전멸',
+    turns: turnsUsed,
+    avgDpr,
+    totalDmgTaken: state.battleStats.totalDmgTaken,
+    deadCnt,
+    phases: state.battleStats.phasesTriggered,
+    stageLabel: `${state.region}-${state.stage} ${state.boss.name}`
+  };
+  toast(`자동 시뮬레이션 완료: ${turnsUsed}턴 ${state.simReport.result} (평균 DPR ${avgDpr})`, 'ok');
+  commitState();
+}
+
+function setTuning(key, val) {
+  state.tuning = state.tuning || { hpMult:1, atkMult:1 };
+  state.tuning[key] = parseFloat(val);
+  state.boss = getBossForStage(state.region, state.stage, Math.max(1, state.players.length), state.nextBossHpMult * state.tuning.hpMult, state.tuning.atkMult);
+  commitState();
+}
+
+function resetTuning() {
+  state.tuning = { hpMult:1, atkMult:1 };
+  state.boss = getBossForStage(state.region, state.stage, Math.max(1, state.players.length), state.nextBossHpMult, 1);
+  toast('보스 HP·공격력 배율을 1.0×로 초기화했습니다.', 'info');
+  commitState();
+}
+
+function applyPreset(tier) {
+  const n = Math.max(8, state.players.length || 9);
+  if (state.players.length < n) addSamplePlayers(n);
+  state.tuning = state.tuning || { hpMult:1, atkMult:1 };
+  state.relics = [];
+  if (tier === 'early') {
+    state.region = 1; state.stage = 1; state.turn = 1; state.coins = 75;
+    state.players.forEach(p => {
+      p.maxHp = 100; p.hp = 100; p.alive = true; p.statuses = { frozen:false, burn:false, seal:0, fury:0, evade:0, poison:0, bleed:0, stun:false };
+      p.inv = []; // 직업 전용 카드만 장착(0/6칸 출발)
+      p.diceCount = 3; rollDiceForPlayer(p, true);
+    });
+    toast('프리셋 적용: 1지역 초반 (주사위 3개 · 기본 ★)', 'ok');
+  } else if (tier === 'mid') {
+    state.region = 4; state.stage = 5; state.turn = 1; state.coins = 220;
+    state.relics = ['rel1', 'rel3'];
+    state.players.forEach(p => {
+      p.maxHp = 160; p.hp = 160; p.alive = true; p.statuses = { frozen:false, burn:false, seal:0, fury:0, evade:0, poison:0, bleed:0, stun:false };
+      p.inv = [cloneCard('c05', true), cloneCard('c17'), cloneCard('c38', true), cloneCard('c47')];
+      p.diceCount = 5; rollDiceForPlayer(p, true);
+    });
+    toast('프리셋 적용: 4지역 중반 보스 (주사위 5개 · ★★+[E])', 'ok');
+  } else {
+    state.region = 7; state.stage = 5; state.turn = 1; state.coins = 480;
+    state.relics = ['rel1', 'rel2', 'rel4', 'rel7'];
+    state.players.forEach(p => {
+      p.maxHp = 200; p.hp = 200; p.alive = true; p.statuses = { frozen:false, burn:false, seal:0, fury:0, evade:0, poison:0, bleed:0, stun:false };
+      p.inv = [cloneCard('c11', true), cloneCard('c31', true), cloneCard('c53', true)];
+      p.diceCount = 7; rollDiceForPlayer(p, true);
+    });
+    toast('프리셋 적용: 7지역 최종 보스 (주사위 7개 · ★★★+[E]+유물)', 'ok');
+  }
+  state.exodMax = getExodMax(state.players.length);
+  state.reviveMax = getReviveMax(state.players.length);
+  state.boss = getBossForStage(state.region, state.stage, state.players.length, state.tuning.hpMult, state.tuning.atkMult);
+  state.simReport = null; state.batchReport = null; state.regionMvp = null; state.relicChoices = null;
+  state.battleStats = { totalDmgDealt:0, totalDmgTaken:0, phasesTriggered:0 };
+  commitState();
+}
+
+function runBatchSim(runs=10) {
+  const backup = JSON.stringify(state);
+  const savedMuted = audioMuted;
+  audioMuted = true;
+  let wins = 0, totalTurns = 0, minTurns = 999, maxTurns = 0, sumDpr = 0, sumDead = 0, phaseHits = 0;
+
+  for (let r = 0; r < runs; r++) {
+    state = JSON.parse(backup);
+    const t = state.tuning || { hpMult:1, atkMult:1 };
+    state.boss = getBossForStage(state.region, state.stage, Math.max(1, state.players.length), state.nextBossHpMult * t.hpMult, t.atkMult);
+    state.battleStats = { totalDmgDealt:0, totalDmgTaken:0, phasesTriggered:0 };
+    state.players.forEach(p => { p.alive = true; p.hp = p.maxHp; p.ready = false; rollDiceForPlayer(p, true); });
+    let turns = 0;
+    while (state.boss.hp > 0 && state.players.some(p => p.alive) && turns < 25) {
+      autoPlayOneTurn(true);
+      turns++;
+    }
+    const won = state.boss.hp <= 0;
+    if (won) wins++;
+    totalTurns += turns;
+    if (turns < minTurns) minTurns = turns;
+    if (turns > maxTurns) maxTurns = turns;
+    sumDpr += (state.battleStats.totalDmgDealt / Math.max(1, turns));
+    sumDead += state.players.filter(p => !p.alive).length;
+    if (state.battleStats.phasesTriggered > 0) phaseHits++;
+  }
+
+  state = JSON.parse(backup);
+  audioMuted = savedMuted;
+  state.batchReport = {
+    runs,
+    stageLabel: `${state.region}-${state.stage} ${state.boss.name}`,
+    winRate: Math.round((wins / runs) * 100),
+    avgTurns: (totalTurns / runs).toFixed(1),
+    minTurns,
+    maxTurns,
+    avgDpr: Math.round(sumDpr / runs),
+    avgDead: (sumDead / runs).toFixed(1),
+    phaseRate: Math.round((phaseHits / runs) * 100)
+  };
+  toast(`${runs}판 시뮬레이션 완료: 승률 ${state.batchReport.winRate}% · 평균 ${state.batchReport.avgTurns}턴`, 'ok');
+  commitState();
+}
+
+// ===================== RENDERING =====================
+function rarityClass(r) { return r===3?'rare-3':r===2?'rare-2':r===0?'rare-0':'rare-1'; }
+function rarityStars(r) { return r===3?'★★★':r===2?'★★':r===0?'전용':'★'; }
+
+function render() {
+  const root = document.getElementById('app');
+  if (viewMode === 'lobby' || !state) {
+    root.innerHTML = renderLobby();
+  } else if (viewMode === 'tv') {
+    root.innerHTML = renderTvView(false);
+  } else if (viewMode === 'gm') {
+    root.innerHTML = renderGmView(false);
+  } else if (viewMode === 'phone') {
+    root.innerHTML = renderPhoneView(false);
+  } else {
+    root.innerHTML = `
+      <div class="grid grid-cols-1 xl:grid-cols-12 gap-4 p-3 md:p-4 max-w-[1680px] mx-auto">
+        <div class="xl:col-span-5">${renderTvView(true)}</div>
+        <div class="xl:col-span-4">${renderGmView(true)}</div>
+        <div class="xl:col-span-3">${renderPhoneView(true)}</div>
+      </div>`;
+  }
+}
+
+function getLobbyPreviewRoom(code) {
+  const c = (code || 'DICE-4821').trim().toUpperCase();
+  if (state && state.code === c) return state;
+  return loadLocal(c);
+}
+
+function onLobbyFieldChange() {
+  lobbyCodeDraft = (document.getElementById('lobbyCode')?.value || 'DICE-4821').trim().toUpperCase();
+  lobbyNickDraft = document.getElementById('lobbyNick')?.value || '';
+  lobbyJoinErr = '';
+  render();
+}
+
+function selectLobbyClass(classId) {
+  const code = (lobbyCodeDraft || document.getElementById('lobbyCode')?.value || 'DICE-4821').trim().toUpperCase();
+  const room = getLobbyPreviewRoom(code);
+  const taken = room?.players?.find(p => p.classId === classId);
+  if (taken && taken.name !== lobbyNickDraft.trim()) {
+    lobbyJoinErr = `이미 ${taken.name}님이 선택한 직업입니다. 다른 직업을 골라주세요!`;
+    render();
+    return;
+  }
+  lobbySelectedClassId = classId;
+  lobbyJoinErr = '';
+  render();
+}
+
+function renderLobby() {
+  const lastCode = (() => { try { return localStorage.getItem('dice_rpg_last_code') || ''; } catch(e){ return ''; } })();
+  const lastNick = (() => { try { return localStorage.getItem('dice_rpg_last_nick') || ''; } catch(e){ return ''; } })();
+  if (!lobbyCodeDraft) lobbyCodeDraft = (lastCode || 'DICE-4821').toUpperCase();
+  if (lobbyNickDraft === '' && lastNick) lobbyNickDraft = lastNick;
+
+  const previewRoom = getLobbyPreviewRoom(lobbyCodeDraft);
+  const players = previewRoom?.players || [];
+  const nickTrim = lobbyNickDraft.trim();
+  const existing = nickTrim ? players.find(p => p.name === nickTrim) : null;
+  const existingCls = existing ? CLASSES.find(c => c.id === existing.classId) : null;
+  const takenMap = {};
+  players.forEach(p => { takenMap[p.classId] = p.name; });
+
+  return `
+  <div class="max-w-3xl mx-auto p-4 md:p-8 space-y-4">
+    <div class="text-center space-y-1.5 pt-2">
+      <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 text-xs font-semibold">실물 주사위 · 실시간 레이드 · 16직업 중복 불가</div>
+      <h1 class="text-2xl md:text-3xl font-extrabold tracking-tight">다이스 RPG: 7지역 레이드</h1>
+      <p class="text-xs md:text-sm text-slate-400">방 코드 · 닉네임을 입력하고 비어 있는 직업을 선택해 입장하세요</p>
+    </div>
+
+    <div class="panel p-4 md:p-5 space-y-4">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label class="text-xs text-slate-400 block mb-1">방 코드</label>
+          <input id="lobbyCode" value="${lobbyCodeDraft}" onchange="onLobbyFieldChange()" class="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-sm font-bold tracking-wider uppercase" placeholder="DICE-4821">
+        </div>
+        <div>
+          <div class="flex items-center justify-between mb-1">
+            <label class="text-xs text-slate-400">닉네임</label>
+            <button type="button" class="text-[11px] text-amber-300 hover:underline" onclick="openRulesModal('classes')">직업 미리보기</button>
+          </div>
+          <input id="lobbyNick" value="${lobbyNickDraft}" oninput="lobbyNickDraft=this.value;lobbyJoinErr='';" onchange="onLobbyFieldChange()" class="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-sm font-semibold" placeholder="예: 민수" onkeydown="if(event.key==='Enter')enterRole('phone')">
+        </div>
+      </div>
+
+      ${existing ? `
+      <div class="px-3 py-2 rounded-xl bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 text-xs font-bold flex items-center justify-between gap-2">
+        <span>✅ 기존 캐릭터 재입장: ${existing.name} (${existingCls?.name || '-'})</span>
+        <span class="text-[11px] font-normal opacity-85">바로 입장 가능</span>
+      </div>` : ''}
+
+      <div class="space-y-2">
+        <div class="flex items-center justify-between text-xs">
+          <span class="font-bold text-slate-200">직업 선택 <span class="text-slate-400 font-normal">(방 인원 ${players.length}/10 · 중복 불가)</span></span>
+          ${lobbySelectedClassId && !existing ? `<span class="text-amber-300 font-bold">선택: ${CLASSES.find(c=>c.id===lobbySelectedClassId)?.name || ''}</span>` : ''}
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 max-h-[340px] overflow-y-auto pr-1">
+          ${CLASSES.map(c => {
+            const owner = takenMap[c.id];
+            const isMineExisting = existing && existing.classId === c.id;
+            const isLocked = !!owner && !isMineExisting;
+            const isSelected = isMineExisting || (!existing && lobbySelectedClassId === c.id);
+            return `
+            <button type="button" ${isLocked ? 'disabled' : ''} onclick="selectLobbyClass('${c.id}')" class="text-left rounded-xl p-2.5 border transition ${
+              isLocked
+                ? 'bg-slate-900/50 border-white/5 opacity-45 cursor-not-allowed'
+                : isSelected
+                  ? 'bg-amber-500/20 border-amber-400 ring-2 ring-amber-400/60'
+                  : 'bg-slate-900/80 border-white/10 hover:border-amber-300/60'
+            }">
+              <div class="flex items-center justify-between gap-1">
+                <span class="font-extrabold text-xs ${isLocked?'text-slate-400':'text-white'} truncate">${c.name}</span>
+                <span class="text-[9px] px-1 py-0.5 rounded bg-slate-800 text-slate-300 shrink-0">${c.role}</span>
+              </div>
+              <div class="text-[10px] text-slate-400 mt-1 line-clamp-2 leading-snug">${c.gimmick}</div>
+              ${isLocked ? `<div class="mt-1.5 text-[10px] font-bold text-rose-300">선택됨 (${owner})</div>` : isMineExisting ? `<div class="mt-1.5 text-[10px] font-bold text-emerald-300">내 직업</div>` : isSelected ? `<div class="mt-1.5 text-[10px] font-bold text-amber-300">✓ 선택됨</div>` : `<div class="mt-1.5 text-[10px] text-emerald-400/80">선택 가능</div>`}
+            </button>`;
+          }).join('')}
+        </div>
+      </div>
+
+      ${lobbyJoinErr ? `<div class="px-3 py-2 rounded-xl bg-rose-500/15 border border-rose-400/50 text-rose-200 text-xs font-bold text-center">⚠️ ${lobbyJoinErr}</div>` : ''}
+
+      <button class="btn btn-green w-full justify-center py-3 text-base font-extrabold" onclick="enterRole('phone')">📱 플레이어 입장</button>
+
+      <div class="text-center text-[11px] text-slate-500">
+        ${fbConfig?.databaseURL ? '🔥 실시간 DB 연결됨 · 바로 입장 가능' : '⚡ 같은 브라우저 즉시 실시간 모드'}
+      </div>
+    </div>
+
+    <!-- Subtle Hidden Role Unlock -->
+    <div class="text-center space-y-2">
+      <div class="flex items-center justify-center gap-3">
+        <button class="text-[11px] text-slate-400 hover:text-white transition" onclick="openRulesModal('basic')">📖 규칙</button>
+        <span class="text-slate-600">·</span>
+        <button class="text-[11px] text-slate-500 hover:text-slate-300 transition underline underline-offset-4" onclick="lobbySecretOpen=!lobbySecretOpen;lobbySecretErr='';render()">
+          ${lobbySecretOpen ? '특수 코드 닫기' : '특수 코드 입력'}
+        </button>
+      </div>
+      ${lobbySecretOpen ? `
+      <div class="panel-2 p-3 max-w-xs mx-auto space-y-2">
+        <div class="flex gap-1.5">
+          <input id="lobbySecretCode" type="password" autocomplete="off" class="flex-1 rounded-lg bg-slate-900 border border-white/15 px-2.5 py-1.5 text-xs tracking-widest uppercase" placeholder="접속 코드 입력" onkeydown="if(event.key==='Enter')unlockRoleByCode()">
+          <button class="btn btn-primary text-xs py-1.5 px-3" onclick="unlockRoleByCode()">확인</button>
+        </div>
+        ${lobbySecretErr ? `<div class="text-[11px] text-rose-400 font-semibold">${lobbySecretErr}</div>` : ''}
+      </div>` : ''}
+    </div>
+  </div>`;
+}
+
+function renderTopBar() {
+  return `
+  <div class="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-white/10">
+    <div class="flex items-center gap-2 flex-wrap">
+      <button class="btn text-xs py-1 px-2" onclick="viewMode='lobby';render()">← 역할 변경</button>
+      <span class="px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-400/40 text-amber-200 text-xs font-bold tracking-wider">${state.code}</span>
+      <span class="px-2.5 py-1 rounded-lg bg-slate-800 border border-white/10 text-xs font-bold tnum">제${state.region}지역 ${state.region}-${state.stage} · T${state.turn}</span>
+      <span class="px-2.5 py-1 rounded-lg bg-yellow-500/15 border border-yellow-400/30 text-yellow-300 text-xs font-bold tnum">🪙 ${state.coins}C</span>
+      <span class="px-2.5 py-1 rounded-lg bg-sky-500/15 border border-sky-400/30 text-sky-300 text-xs font-bold tnum">🛡 ${state.shield}</span>
+    </div>
+    <div class="flex items-center gap-1.5 flex-wrap">
+      <button class="btn text-xs py-1 px-2" onclick="audioMuted=!audioMuted;render()">${audioMuted?'🔇':'🔊'}</button>
+    </div>
+  </div>`;
+}
+
+function renderTvView(embedded=false) {
+  const b = state.boss;
+  const hpPct = b ? Math.max(0, Math.min(100, (b.hp / (b.maxHp || 1)) * 100)) : 0;
+  const brkPct = b ? Math.min(100, (b.brk / (b.brkMax || 1)) * 100) : 0;
+  const exMax = state.exodMax || getExodMax();
+  const exPct = Math.min(100, ((state.exodProg || 0) / (exMax || 1)) * 100);
+  const revMax = state.reviveMax || getReviveMax();
+  const revPct = Math.min(100, ((state.reviveProg || 0) / (revMax || 1)) * 100);
+  const lbPct = Math.min(100, state.limitGauge || 0);
+  const doneCnt = state.players.filter(p => p.alive && p.ready).length;
+  const aliveCnt = state.players.filter(p => p.alive).length;
+
+  return `
+  <div class="${embedded?'':'max-w-7xl mx-auto p-4 md:p-6'} space-y-3">
+    <!-- Clean Read-Only TV Header -->
+    <div class="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
+      <div class="flex items-center gap-2 flex-wrap">
+        <span class="px-3 py-1 rounded-lg bg-amber-500/20 border border-amber-400/40 text-amber-200 text-xs font-black tracking-widest">${state.code}</span>
+        <span class="px-2.5 py-1 rounded-lg bg-slate-800/90 border border-white/10 text-xs font-bold tnum">제${state.region}지역 ${state.region}-${state.stage} · 턴 ${state.turn}</span>
+        <span class="px-2.5 py-1 rounded-lg bg-yellow-500/15 border border-yellow-400/30 text-yellow-300 text-xs font-bold tnum">🪙 ${state.coins}C</span>
+        <span class="px-2.5 py-1 rounded-lg bg-sky-500/15 border border-sky-400/30 text-sky-300 text-xs font-bold tnum">🛡 보호막 ${state.shield}</span>
+        <span class="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 text-xs font-bold tnum">완료 ${doneCnt}/${aliveCnt}</span>
+      </div>
+      ${embedded ? `<span class="text-[11px] text-slate-500 font-semibold">TV 관전 화면</span>` : `
+      <div class="flex items-center gap-1">
+        <button class="text-[11px] text-slate-400 hover:text-white px-2 py-1 rounded-lg hover:bg-white/10 transition" onclick="openRulesModal('basic')">📖 규칙</button>
+        <button class="text-[11px] text-slate-400 hover:text-white px-2 py-1 rounded-lg hover:bg-white/10 transition flex items-center gap-1" onclick="viewMode='lobby';render()" title="역할 변경">
+          <span>⇄ 역할 변경</span>
+        </button>
+      </div>`}
+    </div>
+
+    <!-- Boss Card (Cinematic Read-Only) -->
+    <div id="bossCard" class="panel p-5 md:p-6 relative overflow-hidden">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="text-xs font-bold px-2.5 py-0.5 rounded border ${b.accent||'bg-red-500/20 text-red-300 border-red-400/30'}">${b.icon||'🐉'} ${b.isBoss?'지역 보스':'일반 전투'}</span>
+            <span class="text-xs text-slate-300 font-medium">${b.regionName} · ${b.theme}</span>
+          </div>
+          <h2 class="text-2xl md:text-3xl font-black mt-1 tracking-tight">${b.name} ${b.broken?'<span class="text-amber-400 text-lg">💥 브레이크!</span>':''}</h2>
+          <div class="text-xs text-slate-400 mt-0.5">${b.bossSub||''}${b.isBoss?` · <span class="text-amber-300 font-semibold">${b.gimmick}</span>`:''}</div>
+        </div>
+        <div class="text-right tnum">
+          <div class="text-3xl md:text-4xl font-black text-red-400">${b.hp.toLocaleString()}</div>
+          <div class="text-xs text-slate-400">/ ${b.maxHp.toLocaleString()} HP (${Math.round(hpPct)}%)</div>
+        </div>
+      </div>
+
+      <div class="relative h-6 rounded-full bg-slate-900 border border-white/10 overflow-hidden mb-3">
+        <div class="h-full bg-gradient-to-r from-red-600 to-rose-400 transition-all duration-500" style="width:${hpPct}%"></div>
+        <div class="absolute top-0 bottom-0 w-0.5 bg-amber-300/90" style="left:60%" title="60% 페이즈"></div>
+        <div class="absolute top-0 bottom-0 w-0.5 bg-fuchsia-400/90" style="left:30%" title="30% 페이즈"></div>
+      </div>
+
+      ${b.doomWarn ? `
+      <div class="mb-3 px-4 py-2.5 rounded-xl bg-rose-600/25 border border-rose-400/70 text-rose-100 text-sm flex flex-wrap items-center justify-between gap-2 animate-pulse">
+        <span class="font-extrabold">🚨 전멸기 예고! 임시 쉴드 남음: <b class="tnum">${b.doomShield}</b></span>
+        <span class="text-xs font-semibold">쉴드 파훼 또는 ⚡ 리미트 브레이크로 차단!</span>
+      </div>` : ''}
+
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+        <div class="panel-2 p-2.5">
+          <div class="flex justify-between mb-1"><span class="text-slate-400">브레이크</span><span class="font-bold text-amber-300 tnum">${b.brk} / ${b.brkMax}</span></div>
+          <div class="h-2 rounded-full bg-slate-900 overflow-hidden"><div class="h-full bg-amber-400 transition-all" style="width:${brkPct}%"></div></div>
+        </div>
+        <div class="panel-2 p-2.5">
+          <div class="flex justify-between mb-1"><span class="text-slate-400">⚡ 합동기(LB)</span><span class="font-bold text-yellow-300 tnum">${lbPct} / 100</span></div>
+          <div class="h-2 rounded-full bg-slate-900 overflow-hidden"><div class="h-full bg-yellow-400 transition-all" style="width:${lbPct}%"></div></div>
+        </div>
+        <div class="panel-2 p-2.5">
+          <div class="flex justify-between mb-1"><span class="text-slate-400">🔥 엑조드 파이어</span><span class="font-bold text-orange-300 tnum">${state.exodProg} / ${state.exodMax}</span></div>
+          <div class="h-2 rounded-full bg-slate-900 overflow-hidden"><div class="h-full bg-orange-400 transition-all" style="width:${exPct}%"></div></div>
+        </div>
+        <div class="panel-2 p-2.5">
+          <div class="flex justify-between mb-1"><span class="text-slate-400">✨ 공동 부활 (${state.reviveLeft??2}/2)</span><span class="font-bold text-emerald-300 tnum">${state.reviveProg||0} / ${revMax}</span></div>
+          <div class="h-2 rounded-full bg-slate-900 overflow-hidden"><div class="h-full bg-emerald-400 transition-all" style="width:${revPct}%"></div></div>
+        </div>
+      </div>
+
+      <div class="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div class="px-3 py-1.5 rounded-xl flex-1 ${state.missionDone?'bg-emerald-500/15 border border-emerald-400/30 text-emerald-200':'bg-sky-500/10 border border-sky-400/25 text-sky-200'} flex flex-wrap items-center justify-between gap-2">
+          <span><b>협동 돌발 미션:</b> ${state.mission.text}</span>
+          <span class="font-semibold">${state.missionDone?'✅ 달성 완료!':`보상: ${state.mission.bonus}`}</span>
+        </div>
+        <div class="px-3 py-1.5 rounded-xl panel-2 text-slate-300">
+          보스 상태이상: <b>${b.statuses.poison?`중독 ${b.statuses.poison} `:''}${b.statuses.bleed?`출혈 ${b.statuses.bleed}`:''}${!b.statuses.poison&&!b.statuses.bleed?'없음':''}</b>
+        </div>
+      </div>
+    </div>
+
+    <!-- Region MVP Title Board (Read-only on TV) -->
+    ${state.regionMvp ? `
+    <div class="panel p-4 border-amber-400/40 space-y-2">
+      <div class="flex items-center justify-between"><h3 class="font-bold text-amber-300">🏆 제${state.region}지역 결산 칭호 &amp; 보너스 +40C</h3><span class="text-xs text-slate-400">유물 선택은 진행자 폰에서 진행</span></div>
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        ${state.regionMvp.map(m => `<div class="panel-2 p-2.5 text-center"><div class="text-xs text-slate-400">${m.title}</div><div class="font-bold text-sm mt-0.5">${m.who}</div><div class="text-xs text-amber-300 tnum">${m.stat}</div></div>`).join('')}
+      </div>
+    </div>` : ''}
+
+    <!-- Party Grid (Read-Only Live Status) -->
+    ${state.players.length === 0 ? `
+    <div class="panel p-6 text-center border-amber-400/40 space-y-1.5">
+      <div class="text-lg md:text-2xl font-black text-amber-200">참가자 대기 중 · 방 코드 <span class="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 tracking-widest">${state.code}</span>로 입장하세요!</div>
+      <div class="text-xs md:text-sm text-slate-300 font-semibold tnum">현재 0/10명 · 플레이어가 입장하면 보스 체력이 인원수에 맞춰 자동 조정됩니다.</div>
+    </div>` : `
+    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+      ${state.players.map(p => {
+        const cls = CLASSES.find(c=>c.id===p.classId);
+        const pct = Math.round((p.hp/p.maxHp)*100);
+        return `
+        <div class="panel-2 p-2.5 ${!p.alive?'opacity-45 grayscale':''} ${p.ready&&p.alive?'border-emerald-400/45':''}">
+          <div class="flex items-center justify-between gap-1">
+            <span class="font-bold text-sm truncate">${p.name}</span>
+            ${p.alive && p.ready ? '<span class="px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-bold shrink-0">완료</span>' : p.alive ? '<span class="w-2.5 h-2.5 rounded-full bg-slate-600 shrink-0"></span>' : '<span class="text-[10px] text-rose-400 font-bold">전투불능</span>'}
+          </div>
+          <div class="text-xs text-slate-400 truncate">${cls?.name||'-'}</div>
+          <div class="h-1.5 rounded-full bg-slate-900 overflow-hidden mt-1.5"><div class="h-full ${pct>35?'bg-emerald-400':'bg-rose-400'} transition-all" style="width:${pct}%"></div></div>
+          <div class="flex justify-between text-xs mt-1 tnum text-slate-300"><span>${p.hp}/${p.maxHp}</span><span>🎲${p.dice.length - p.usedDice.length}</span></div>
+          <div class="flex flex-wrap gap-1 mt-1">
+            ${p.statuses.frozen?'<span class="text-[11px] px-1.5 rounded bg-cyan-500/20 text-cyan-300">빙결</span>':''}
+            ${p.statuses.burn?'<span class="text-[11px] px-1.5 rounded bg-orange-500/20 text-orange-300">발화</span>':''}
+            ${p.statuses.poison>0?`<span class="text-[11px] px-1.5 rounded bg-lime-500/20 text-lime-300">중독${p.statuses.poison}</span>`:''}
+            ${p.statuses.bleed>0?`<span class="text-[11px] px-1.5 rounded bg-red-500/20 text-red-300">출혈${p.statuses.bleed}</span>`:''}
+            ${p.statuses.fury>0?`<span class="text-[11px] px-1.5 rounded bg-rose-500/20 text-rose-300">분노${p.statuses.fury}</span>`:''}
+            ${p.statuses.evade>0?`<span class="text-[11px] px-1.5 rounded bg-emerald-500/20 text-emerald-300">회피${p.statuses.evade}</span>`:''}
+          </div>
+        </div>`;
+      }).join('')}
+    </div>`}
+
+    <!-- Recent Combat Log -->
+    <div class="panel p-3 max-h-40 overflow-y-auto text-xs space-y-1 text-slate-300">
+      ${state.log.slice(0, 12).map(l => `<div class="border-b border-white/5 pb-1 last:border-0">${l}</div>`).join('')}
+    </div>
+  </div>`;
+}
+
+function renderGmView(embedded=false) {
+  const b = state.boss;
+  const doneCnt = state.players.filter(p => p.alive && p.ready).length;
+  const aliveCnt = state.players.filter(p => p.alive).length;
+  const unreadyCnt = Math.max(0, aliveCnt - doneCnt);
+  const revMax = state.reviveMax || getReviveMax();
+
+  return `
+  <div class="${embedded?'':'max-w-lg mx-auto p-3.5'} space-y-3">
+    <!-- Compact Mobile-First GM Status Strip -->
+    <div class="panel p-3 space-y-2">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-1.5 flex-wrap">
+          ${embedded ? `<span class="text-xs font-extrabold text-amber-300">🎛 GM 컨트롤러</span>` : `<button class="btn text-xs py-1 px-2" onclick="viewMode='lobby';render()">⇄ 역할 변경</button>`}
+          <span class="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-200 text-xs font-bold tracking-wider">${state.code}</span>
+          <span class="text-xs font-bold text-slate-300 tnum">${state.region}-${state.stage} · T${state.turn}</span>
+        </div>
+        <div class="flex gap-1">
+          <button class="btn text-xs py-1 px-2" onclick="openRulesModal('gm')">📖 규칙</button>
+          <button class="btn text-xs py-1 px-2" ${undoStack.length?'':'disabled'} onclick="undoLastAction()">↩ 되돌리기${undoStack.length?` (${undoStack.length})`:''}</button>
+        </div>
+      </div>
+      <div class="grid grid-cols-3 gap-1.5 text-center text-xs tnum">
+        <div class="panel-2 py-1.5 px-2"><div class="text-[10px] text-slate-400">보스 HP</div><div class="font-extrabold text-red-400">${b.hp}/${b.maxHp}</div></div>
+        <div class="panel-2 py-1.5 px-2"><div class="text-[10px] text-slate-400">미완료</div><div class="font-extrabold ${unreadyCnt>0?'text-amber-300':'text-emerald-300'}">${unreadyCnt}명</div></div>
+        <div class="panel-2 py-1.5 px-2"><div class="text-[10px] text-slate-400">코인 / 보호막</div><div class="font-extrabold text-yellow-300">${state.coins}C / ${state.shield}</div></div>
+      </div>
+    </div>
+
+    ${state.players.length === 0 ? `
+    <div class="panel p-3 border-amber-400/40 bg-amber-500/10 text-center space-y-2">
+      <div class="text-xs font-bold text-amber-200">대기 중: 0명 — 친구들이 입장하면 자동으로 표시됩니다</div>
+      ${embedded ? `<div class="flex flex-wrap justify-center gap-1.5 pt-0.5">
+        ${[5,7,9,10].map(cnt=>`<button class="btn text-[11px] py-1 px-2" onclick="addSamplePlayers(${cnt})">${cnt}인 샘플 채우기</button>`).join('')}
+      </div>` : `<div class="text-[11px] text-slate-400">테스트가 필요하면 아래 <b>🤖 시뮬레이터 &amp; 디버그</b>에서 샘플 인원을 채우세요.</div>`}
+    </div>` : ''}
+
+    <!-- Core Turn Action Buttons (One-handed friendly) -->
+    <div class="panel p-3 space-y-2">
+      <div class="grid grid-cols-2 gap-2">
+        <button class="btn btn-primary justify-center py-2.5 text-xs font-bold" onclick="rollAllPlayers()">🎲 전원 주사위</button>
+        <button class="btn btn-amber justify-center py-2.5 text-xs font-bold" onclick="requestResolvePartyTurn()">⚔ 일괄 정산 (${doneCnt}/${aliveCnt})</button>
+        <button class="btn btn-red justify-center py-2.5 text-xs font-bold" onclick="requestRunBossTurn()">🐉 보스 턴 실행</button>
+        <button class="btn btn-green justify-center py-2.5 text-xs font-bold" onclick="requestAdvanceStage()">⏭ 다음 스테이지</button>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <button class="btn justify-center py-2 text-xs ${state.shopUnlocked?'btn-amber':''}" ${state.shopUnlocked?'':'disabled'} onclick="openShopModal()">${state.shopUnlocked?'🛒 상점/강화 열기':`🔒 상점: ${state.region}-2/${state.region}-4`}</button>
+        <button class="btn justify-center py-2 text-xs" onclick="openEventModal()">❓ 돌발 이벤트</button>
+      </div>
+      <!-- Shared Skill Trigger Row -->
+      <div class="grid grid-cols-3 gap-1.5 pt-1 border-t border-white/10">
+        <button class="btn btn-amber justify-center py-1.5 text-[11px]" ${(state.limitGauge||0)<100?'disabled':''} onclick="triggerLimitBreak()">⚡ 합동기 ${state.limitGauge||0}%</button>
+        <button class="btn btn-amber justify-center py-1.5 text-[11px]" ${state.exodProg<state.exodMax?'disabled':''} onclick="triggerExodFire()">🔥 엑조드 ${state.exodProg}/${state.exodMax}</button>
+        <button class="btn btn-green justify-center py-1.5 text-[11px]" ${(state.reviveProg||0)<revMax||(state.reviveLeft??2)<=0?'disabled':''} onclick="triggerSharedRevive()">✨ 부활 ${state.reviveProg||0}/${revMax}</button>
+      </div>
+    </div>
+
+    <!-- Relic 3-pick (GM chooses with party) -->
+    ${state.relicChoices ? `
+    <div class="panel p-3 border-amber-400/40 space-y-2">
+      <div class="text-xs font-bold text-amber-300">🏆 유물 3택1 선택 (파티 합의 후 선택)</div>
+      <div class="space-y-1.5">
+        ${state.relicChoices.map(rel => `<button class="panel-2 w-full p-2.5 text-left hover:border-amber-400/70 transition" onclick="pickRelic('${rel.id}')"><div class="font-bold text-xs text-amber-200">${rel.name}</div><div class="text-[11px] text-slate-400">${rel.desc}</div></button>`).join('')}
+      </div>
+    </div>` : ''}
+
+    <!-- Collapsible Live GM Emergency Balancing Panel -->
+    <div class="panel overflow-hidden border-fuchsia-400/30">
+      <button class="w-full flex items-center justify-between px-3 py-2.5 text-xs font-bold text-fuchsia-300 hover:bg-white/5 transition" onclick="gmPanelOpen=!gmPanelOpen;render()">
+        <span>🛠️ GM 현장 조절</span>
+        <span>${gmPanelOpen?'▲ 접기':'▼ 펼치기'}</span>
+      </button>
+      ${gmPanelOpen ? `
+      <div class="p-3 pt-2 border-t border-white/10 space-y-3 text-xs">
+        <div class="space-y-2">
+          <label class="flex items-center gap-2">
+            <span class="text-slate-400 whitespace-nowrap w-16">보스 HP</span>
+            <input type="range" min="0.7" max="1.6" step="0.05" value="${(state.tuning?.hpMult||1).toFixed(2)}" class="flex-1 accent-amber-400" onchange="setTuning('hpMult', this.value)">
+            <span class="font-bold tnum w-10 text-right">${(state.tuning?.hpMult||1).toFixed(2)}×</span>
+          </label>
+          <label class="flex items-center gap-2">
+            <span class="text-slate-400 whitespace-nowrap w-16">보스 공격</span>
+            <input type="range" min="0.7" max="1.6" step="0.05" value="${(state.tuning?.atkMult||1).toFixed(2)}" class="flex-1 accent-red-400" onchange="setTuning('atkMult', this.value)">
+            <span class="font-bold tnum w-10 text-right">${(state.tuning?.atkMult||1).toFixed(2)}×</span>
+          </label>
+          <div class="flex justify-end"><button class="btn text-[11px] py-1 px-2" onclick="resetTuning()">배율 1.0× 초기화</button></div>
+        </div>
+        <div class="flex flex-wrap gap-1.5 pt-2 border-t border-white/10">
+          <button class="btn btn-red text-[11px] py-1 px-2" onclick="gmAdjustBossHp(-10)">보스 -10%</button>
+          <button class="btn btn-green text-[11px] py-1 px-2" onclick="gmAdjustBossHp(10)">보스 +10%</button>
+          <button class="btn text-[11px] py-1 px-2" onclick="gmClearBossBreak()">브레이크 해제</button>
+          <button class="btn btn-amber text-[11px] py-1 px-2" onclick="gmClearBossDoom()">전멸기 쉴드 제거</button>
+        </div>
+        <div class="flex flex-wrap gap-1.5">
+          <button class="btn btn-green text-[11px] py-1 px-2" onclick="gmAdjustPartyHp(20)">파티 HP +20</button>
+          <button class="btn btn-red text-[11px] py-1 px-2" onclick="gmAdjustPartyHp(-20)">파티 HP -20</button>
+          <button class="btn btn-primary text-[11px] py-1 px-2" onclick="gmCleanseParty()">전체 정화</button>
+          <button class="btn btn-amber text-[11px] py-1 px-2" onclick="gmAdjustCoins(30)">코인 +30C</button>
+          <button class="btn text-[11px] py-1 px-2" onclick="gmAdjustCoins(-30)">코인 -30C</button>
+        </div>
+        <div class="pt-2 border-t border-white/10 space-y-1.5">
+          <div class="text-[11px] text-slate-400">개별 플레이어 빠른 조절</div>
+          ${state.players.length ? state.players.map(p => `
+            <div class="flex items-center justify-between gap-1 bg-slate-900/70 border border-white/10 rounded-lg px-2 py-1.5">
+              <span class="truncate font-semibold ${p.alive?'text-slate-200':'text-red-400 line-through'}">${p.name} <span class="text-[10px] text-slate-400 tnum">${p.hp}/${p.maxHp}</span></span>
+              <div class="flex gap-1 shrink-0 flex-wrap justify-end items-center">
+                <select class="bg-slate-950 border border-white/15 rounded px-1 py-0.5 text-[10px] text-amber-200" onchange="gmChangePlayerClass('${p.id}', this.value)">
+                  ${CLASSES.map(c => {
+                    const takenBy = state.players.find(x => x.id !== p.id && x.classId === c.id);
+                    return `<option value="${c.id}" ${c.id===p.classId?'selected':''} ${takenBy?'disabled':''}>${c.name}${takenBy?` (${takenBy.name})`:''}</option>`;
+                  }).join('')}
+                </select>
+                <button class="px-1.5 py-0.5 rounded bg-red-500/20 text-red-200 text-[10px]" onclick="gmAdjustPlayerHp('${p.id}', -15)">-15</button>
+                <button class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-200 text-[10px]" onclick="gmAdjustPlayerHp('${p.id}', 15)">+15</button>
+                ${!p.alive ? `<button class="px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-200 text-[10px]" onclick="gmRevivePlayer('${p.id}')">부활</button>` : ''}
+                <button class="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-200 text-[10px]" onclick="gmCleansePlayer('${p.id}')">정화</button>
+                <button class="px-1.5 py-0.5 rounded bg-rose-600/25 text-rose-200 text-[10px]" onclick="requestRemovePlayer('${p.id}')" title="자리 제거">✕</button>
+              </div>
+            </div>`).join('') : '<div class="text-[11px] text-slate-500 py-1">참가자가 없습니다.</div>'}
+        </div>
+      </div>` : ''}
+    </div>
+
+    <!-- Collapsible Simulator & Debug Panel -->
+    <div class="panel overflow-hidden border-sky-400/25">
+      <button class="w-full flex items-center justify-between px-3 py-2.5 text-xs font-bold text-sky-300 hover:bg-white/5 transition" onclick="simPanelOpen=!simPanelOpen;render()">
+        <span>🤖 시뮬레이터 &amp; 디버그</span>
+        <span>${simPanelOpen?'▲ 접기':'▼ 펼치기'}</span>
+      </button>
+      ${simPanelOpen ? `
+      <div class="p-3 pt-2 border-t border-white/10 space-y-2.5 text-xs">
+        <div class="flex flex-wrap gap-1.5 items-center">
+          <span class="text-slate-400">샘플 채우기:</span>
+          ${[5,7,9,10].map(cnt=>`<button class="btn text-[11px] py-1 px-2 ${state.players.length===cnt?'btn-primary':''}" onclick="addSamplePlayers(${cnt})">${cnt}인</button>`).join('')}
+          <button class="btn btn-red text-[11px] py-1 px-2" ${state.players.length?'':'disabled'} onclick="requestClearParty()">파티 전체 비우기</button>
+        </div>
+        <div class="flex flex-wrap gap-1.5">
+          <button class="btn text-[11px] py-1 px-2" onclick="applyPreset('early')">1지역 초반</button>
+          <button class="btn text-[11px] py-1 px-2" onclick="applyPreset('mid')">4지역 중반</button>
+          <button class="btn text-[11px] py-1 px-2" onclick="applyPreset('late')">7지역 후반</button>
+        </div>
+        <div class="flex flex-wrap gap-1.5">
+          <button class="btn text-[11px] py-1 px-2" onclick="autoPlayAllPlayers()">전원 자동 입력</button>
+          <button class="btn btn-primary text-[11px] py-1 px-2" onclick="autoPlayOneTurn()">자동 1턴</button>
+          <button class="btn btn-amber text-[11px] py-1 px-2" onclick="autoSimToEnd()">끝까지 자동</button>
+        </div>
+        <div class="flex flex-wrap gap-1.5">
+          <button class="btn text-[11px] py-1 px-2" onclick="runBatchSim(10)">📊 10판 시뮬</button>
+          <button class="btn text-[11px] py-1 px-2" onclick="runBatchSim(20)">📊 20판 시뮬</button>
+          <button class="btn text-[11px] py-1 px-2 opacity-80" onclick="state.shopUnlocked=true;openShopModal()">테스트 강제 열기</button>
+          <button class="btn btn-red text-[11px] py-1 px-2" onclick="requestResetRoom()">↺ 방 초기화</button>
+        </div>
+        ${state.batchReport ? `
+        <div class="panel-2 p-2.5 text-[11px] tnum space-y-1">
+          <div class="flex justify-between font-bold text-amber-300"><span>${state.batchReport.runs}판 (${state.batchReport.stageLabel})</span><span>승률 ${state.batchReport.winRate}%</span></div>
+          <div>평균 ${state.batchReport.avgTurns}턴 (${state.batchReport.minTurns}~${state.batchReport.maxTurns}) · DPR ${state.batchReport.avgDpr} · 사망 ${state.batchReport.avgDead}명 · 페이즈 ${state.batchReport.phaseRate}%</div>
+        </div>` : ''}
+        ${state.simReport ? `
+        <div class="panel-2 p-2.5 text-[11px] tnum space-y-1">
+          <div class="flex justify-between font-bold text-sky-300"><span>${state.simReport.stageLabel}</span><span>${state.simReport.result}</span></div>
+          <div>${state.simReport.turns}턴 · DPR ${state.simReport.avgDpr} · 피해 ${state.simReport.totalDmgTaken} · 사망 ${state.simReport.deadCnt}명 · 페이즈 ${state.simReport.phases}회</div>
+        </div>` : ''}
+      </div>` : ''}
+    </div>
+
+    <!-- Access Code Settings (GM View Only) -->
+    <div class="panel p-3 space-y-2 text-xs">
+      <div class="flex items-center justify-between">
+        <span class="font-bold text-amber-300">🔐 역할 접속 코드 (GM 전용)</span>
+        <span class="text-[10px] text-slate-400">로비 → 특수 코드 입력</span>
+      </div>
+      <div class="grid grid-cols-3 gap-1.5">
+        <label class="space-y-0.5"><span class="text-[10px] text-slate-400">진행자(GM)</span><input id="cfgGmCode" value="${getAccessCodes().gm}" class="w-full rounded-lg bg-slate-900 border border-white/15 px-2 py-1 text-[11px] font-bold uppercase tracking-wider"></label>
+        <label class="space-y-0.5"><span class="text-[10px] text-slate-400">TV 관전</span><input id="cfgTvCode" value="${getAccessCodes().tv}" class="w-full rounded-lg bg-slate-900 border border-white/15 px-2 py-1 text-[11px] font-bold uppercase tracking-wider"></label>
+        <label class="space-y-0.5"><span class="text-[10px] text-slate-400">통합 테스트</span><input id="cfgTestCode" value="${getAccessCodes().test}" class="w-full rounded-lg bg-slate-900 border border-white/15 px-2 py-1 text-[11px] font-bold uppercase tracking-wider"></label>
+      </div>
+      <button class="btn btn-amber w-full justify-center py-1.5 text-[11px]" onclick="saveAccessCodes()">접속 코드 저장</button>
+    </div>
+
+    <!-- Sync, Backup & Shared Bag Utility Strip -->
+    <div class="flex flex-wrap gap-1.5 justify-between">
+      <button class="btn text-xs py-1.5 px-2.5" onclick="openBagModal()">🎒 가방 (${state.bag.length}/${getBagMax()})</button>
+      <div class="flex gap-1.5">
+        <button class="btn text-xs py-1.5 px-2.5" onclick="exportJson()">💾 백업</button>
+        <button class="btn text-xs py-1.5 px-2.5" onclick="openFbModal()">⚙ 연동</button>
+        <button class="btn text-xs py-1.5 px-2" onclick="audioMuted=!audioMuted;render()">${audioMuted?'🔇':'🔊'}</button>
+      </div>
+    </div>
+
+    <!-- Compact GM Log -->
+    <div class="panel p-2.5 max-h-32 overflow-y-auto text-[11px] space-y-1 text-slate-300">
+      ${state.log.slice(0, 8).map(l => `<div class="border-b border-white/5 pb-1 last:border-0">${l}</div>`).join('')}
+    </div>
+  </div>`;
+}
+
+function renderPhoneView(embedded=false) {
+  const p = getMe();
+  if (!p) return `<div class="p-6 text-center space-y-3"><div class="text-sm text-slate-300">참가 중인 캐릭터가 없습니다.</div><div class="text-xs text-slate-500">로비에서 직업을 선택해 입장하거나, 통합 테스트의 샘플 버튼으로 채워주세요.</div>${embedded?'':`<button class="btn btn-primary text-xs mx-auto" onclick="viewMode='lobby';render()">로비로 돌아가기</button>`}</div>`;
+  const cls = CLASSES.find(c=>c.id===p.classId);
+  const usedSlots = p.inv.reduce((s,c)=>s+getCardSlots(c), 0);
+
+  return `
+  <div class="${embedded?'':'max-w-md mx-auto p-3 pb-10'} space-y-3">
+    ${embedded ? '' : renderTopBar()}
+
+    <!-- Player Switcher & Header -->
+    <div class="panel p-3.5 space-y-2">
+      <div class="flex items-center justify-between gap-2">
+        <select onchange="myPlayerId=this.value;selectedDieIdx=null;render()" class="bg-slate-900 border border-white/15 rounded-lg px-2.5 py-1.5 text-sm font-bold flex-1">
+          ${state.players.map(pl => `<option value="${pl.id}" ${pl.id===p.id?'selected':''}>${pl.name} (${CLASSES.find(c=>c.id===pl.classId)?.name})</option>`).join('')}
+        </select>
+        <div class="text-right tnum">
+          <div class="text-sm font-extrabold text-emerald-400">${p.hp} / ${p.maxHp} HP</div>
+          <div class="text-[11px] text-slate-400">인벤 ${usedSlots}/6칸</div>
+        </div>
+      </div>
+      <div class="text-xs text-slate-300 bg-slate-900/70 rounded-lg px-2.5 py-1.5"><b>${cls?.name} 기믹:</b> ${cls?.gimmick}</div>
+      <div class="flex flex-wrap gap-1">
+        ${p.statuses.frozen?'<span class="px-2 py-0.5 rounded-full text-xs border '+STATUS_META.frozen.color+'">빙결</span>':''}
+        ${p.statuses.burn?'<span class="px-2 py-0.5 rounded-full text-xs border '+STATUS_META.burn.color+'">발화</span>':''}
+        ${p.statuses.fury>0?`<span class="px-2 py-0.5 rounded-full text-xs border ${STATUS_META.fury.color}">분노 ×${p.statuses.fury}</span>`:''}
+        ${p.statuses.evade>0?`<span class="px-2 py-0.5 rounded-full text-xs border ${STATUS_META.evade.color}">회피 ×${p.statuses.evade}</span>`:''}
+        ${p.statuses.stun?`<button class="px-2 py-0.5 rounded-full text-xs border ${STATUS_META.stun.color}" onclick="clearStunWithDie()">마비 (주사위 반납 해제)</button>`:''}
+      </div>
+    </div>
+
+    <!-- Physical Dice Tray -->
+    <div class="panel p-3.5 space-y-2.5">
+      <div class="flex items-center justify-between">
+        <span class="text-xs font-bold text-slate-300">주사위 트레이 (탭해서 선택 → 아래 카드 탭)</span>
+        <div class="flex gap-1">
+          <button class="btn text-[11px] py-1 px-2" onclick="rerollMyDice()">🎲 리롤</button>
+          <button class="btn text-[11px] py-1 px-2" onclick="clearMyDice()">비우기</button>
+        </div>
+      </div>
+      <div class="flex flex-wrap gap-2 min-h-[50px] items-center">
+        ${p.dice.length ? p.dice.map((d, i) => {
+          const isUsed = p.usedDice.includes(i);
+          const isSel = selectedDieIdx === i;
+          return `<button class="die-chip tnum ${isUsed?'used':''} ${isSel?'selected':''}" ${isUsed?'disabled':''} onclick="selectedDieIdx=(selectedDieIdx===${i}?null:${i});playSfx('tap');render()">${d}</button>`;
+        }).join('') : '<span class="text-xs text-slate-500">아래 1~6 버튼으로 실물 주사위 눈을 입력하세요.</span>'}
+      </div>
+      <div class="grid grid-cols-6 gap-1.5 pt-1 border-t border-white/10">
+        ${[1,2,3,4,5,6].map(v => `<button class="die-btn w-full h-11 text-lg" onclick="addManualDie(${v})">${v}</button>`).join('')}
+      </div>
+      <div class="flex items-center justify-between gap-2 pt-2 border-t border-white/10 text-xs">
+        <span class="text-emerald-300 font-bold tnum">✨ 공동 부활 ${state.reviveProg||0}/${state.reviveMax||20} (남음 ${state.reviveLeft??2}/2)</span>
+        <div class="flex gap-1.5">
+          <button class="btn text-[11px] py-1 px-2" onclick="donateDieToRevive()">눈 투입</button>
+          <button class="btn btn-green text-[11px] py-1 px-2" ${(state.reviveProg||0)<(state.reviveMax||20)||(state.reviveLeft??2)<=0?'disabled':''} onclick="triggerSharedRevive()">발동</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Class Exclusive Cards (0 slots) -->
+    <div class="space-y-2">
+      <div class="text-xs font-bold text-purple-300 px-1">직업 전용 카드 (0칸 고정)</div>
+      <div class="grid grid-cols-2 gap-2">
+        ${p.classCards.map(c => renderCardTile(c, true)).join('')}
+      </div>
+    </div>
+
+    <!-- Equipped 6-slot Inventory -->
+    <div class="space-y-2">
+      <div class="flex items-center justify-between px-1">
+        <span class="text-xs font-bold text-slate-300">내 인벤토리 (${usedSlots}/6칸 · <span class="text-amber-300 font-semibold">본인 전용/공유 불가</span>)</span>
+        <button class="btn text-[11px] py-1 px-2" onclick="openRulesModal('basic')">📖 규칙</button>
+        <button class="btn text-[11px] py-1 px-2" onclick="openBagModal()">🎒 공용 가방 (${state.bag.length}/${getBagMax()})</button>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        ${p.inv.length ? p.inv.map(c => renderCardTile(c, false)).join('') : '<div class="col-span-2 text-center text-xs text-slate-400 py-4 panel-2 rounded-xl">빈 6칸 인벤토리 — x-2 / x-4 상점과 전리품으로 카드를 채워보세요!</div>'}
+      </div>
+    </div>
+
+    <button class="btn ${p.ready?'btn-green':'btn-primary'} w-full justify-center py-3 text-sm" onclick="finishMyTurn()">
+      ${p.ready ? '✅ 턴 완료됨 (대기 중)' : `턴 완료 (대기 행동 ${p.pendingActions.length}건)`}
+    </button>
+  </div>`;
+}
+
+function unequipToBag(uid) {
+  const p = getMe(); if (!p) return;
+  const idx = p.inv.findIndex(c => c.uid === uid);
+  if (idx === -1) return;
+  if (state.bag.length >= getBagMax()) {
+    toast(`공용 가방(${getBagMax()}칸) 만석! 먼저 판매·버리기로 비워주세요.`, 'err');
+    openBagModal();
+    return;
+  }
+  const [removed] = p.inv.splice(idx, 1);
+  state.bag.push(removed);
+  toast(`[${removed.name}] 공용 가방으로 보관 (${state.bag.length}/${getBagMax()})`, 'info');
+  commitState();
+}
+
+function renderCardTile(c, isClass) {
+  const maxUses = c.uses || 1;
+  const done = (!c.req?.countdown && c.usedCount >= maxUses) || (c.oncePerBattle && c.onceUsed);
+  const slot = getCardSlots(c);
+  return `
+  <div class="${rarityClass(c.rarity)} rounded-xl p-2.5 text-left transition ${done?'opacity-40':''} flex flex-col justify-between gap-1">
+    <button type="button" class="text-left w-full active:scale-95 transition" onclick="tryUseCard('${c.uid}', ${isClass})">
+      <div class="flex items-center justify-between gap-1 text-[11px]">
+        <span class="font-bold ${c.rarity===3?'text-amber-300':c.rarity===2?'text-sky-300':c.rarity===0?'text-purple-300':'text-slate-300'}">${rarityStars(c.rarity)}</span>
+        <span class="text-slate-400 tnum">${c.enhanced?'[E] ':''}${slot}칸</span>
+      </div>
+      <div class="font-bold text-sm mt-0.5 truncate">${c.name}</div>
+      <div class="text-[11px] text-amber-200/90 mt-0.5">${fmtReq(c)}${c.req?.countdown?` (${c.countdownProg||0})`:''}</div>
+      <div class="text-[11px] text-slate-300 mt-1 leading-snug">${c.enhanced && c.eDesc ? c.eDesc : c.desc}</div>
+    </button>
+    <div class="flex justify-end pt-1 border-t border-white/10">
+      ${isClass
+        ? `<span class="text-[9px] text-purple-300/80 font-semibold">직업 귀속</span>`
+        : `<button type="button" class="text-[10px] text-slate-300 hover:text-amber-300 transition" onclick="event.stopPropagation();unequipToBag('${c.uid}')">🎒 가방으로</button>`}
+    </div>
+  </div>`;
+}
+
+
+// ===================== HOST SAFEGUARDS & LIVE GM TOOLS =====================
+let undoStack = [];
+let _pendingConfirmCb = null;
+let gmPanelOpen = false;
+let simPanelOpen = false;
+
+function pushUndo(label) {
+  if (!state) return;
+  try {
+    undoStack.push({ label, snap: JSON.stringify(state) });
+    if (undoStack.length > 5) undoStack.shift();
+  } catch (e) {}
+}
+
+function undoLastAction() {
+  if (!undoStack.length) { toast('되돌릴 직전 작업이 없습니다.', 'info'); return; }
+  const item = undoStack.pop();
+  try {
+    state = JSON.parse(item.snap);
+    toast(`↩ 되돌리기 완료: ${item.label}`, 'ok');
+    commitState();
+  } catch (e) {
+    toast('되돌리기 복원에 실패했습니다.', 'err');
+  }
+}
+
+function openConfirmModal(title, message, confirmLabel, onConfirm) {
+  _pendingConfirmCb = onConfirm;
+  document.getElementById('modalRoot').innerHTML = `
+  <div class="modal-bg" onclick="if(event.target===this)closeModal()">
+    <div class="modal-box max-w-md space-y-4 border border-amber-400/40">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-extrabold text-amber-300">⚠️ ${title}</h3>
+        <button class="btn text-xs py-1 px-2" onclick="closeModal()">닫기</button>
+      </div>
+      <div class="text-sm text-slate-200 leading-relaxed whitespace-pre-line">${message}</div>
+      <div class="flex justify-end gap-2 pt-2 border-t border-white/10">
+        <button class="btn text-xs" onclick="closeModal()">취소</button>
+        <button class="btn btn-red text-xs" onclick="runConfirmedAction()">${confirmLabel || '확인'}</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+function runConfirmedAction() {
+  const cb = _pendingConfirmCb;
+  _pendingConfirmCb = null;
+  closeModal();
+  if (typeof cb === 'function') cb();
+}
+
+function requestResolvePartyTurn() {
+  if (!state || !state.players.length) { toast('참가 중인 플레이어가 없어 일괄 정산을 실행할 수 없습니다.', 'err'); return; }
+  const unready = state.players.filter(p => p.alive && !p.ready).map(p => p.name);
+  const unused = state.players.filter(p => p.alive && p.ready && p.dice.some((_, i) => !p.usedDice.includes(i))).map(p => p.name);
+  if (unready.length || unused.length) {
+    const lines = [];
+    if (unready.length) lines.push(`미완료 플레이어: ${unready.join(', ')}`);
+    if (unused.length) lines.push(`남은 주사위 보유: ${unused.join(', ')}`);
+    lines.push('\n그래도 이번 턴을 일괄 정산할까요?');
+    openConfirmModal('미입력 · 미완료 확인', lines.join('\n'), '그래도 정산', () => {
+      pushUndo('일괄 정산');
+      resolvePartyTurn();
+    });
+    return;
+  }
+  pushUndo('일괄 정산');
+  resolvePartyTurn();
+}
+
+function requestRunBossTurn() {
+  if (!state || !state.players.length) { toast('참가 중인 플레이어가 없어 보스 턴을 실행할 수 없습니다.', 'err'); return; }
+  pushUndo('보스 턴 실행');
+  runBossTurn();
+}
+
+function requestAdvanceStage() {
+  if (state.boss && state.boss.hp > 0) {
+    openConfirmModal(
+      '강제 스테이지 이동 확인',
+      `현재 보스(${state.boss.name}) HP가 ${state.boss.hp}/${state.boss.maxHp} 남아 있습니다.\n정말 다음 스테이지로 강제 이동할까요?`,
+      '강제 이동',
+      () => { pushUndo('강제 스테이지 이동'); advanceStage(); }
+    );
+    return;
+  }
+  pushUndo('스테이지 이동');
+  advanceStage();
+}
+
+function requestClearParty() {
+  if (!state || !state.players.length) return;
+  openConfirmModal(
+    '파티 전체 비우기',
+    `현재 참가 중인 플레이어 ${state.players.length}명을 모두 제거하고 빈 방(0명)으로 되돌립니다.\n진행 전으로 돌아가려면 ↩ 되돌리기를 쓸 수 있습니다.`,
+    '전체 비우기',
+    () => {
+      pushUndo('파티 전체 비우기');
+      state.players = [];
+      myPlayerId = null;
+      syncPartyScaling();
+      logMsg('[GM] 파티 전체 비우기 (0명 · 5인 기준 대기 상태)');
+      toast('파티가 비워졌습니다 (0명).', 'info');
+      commitState();
+    }
+  );
+}
+
+function requestResetRoom() {
+  openConfirmModal(
+    '새 게임 / 방 초기화',
+    `현재 진행 상태(${state.region}-${state.stage}, ${state.coins}C, ${state.players.length}명)가 초기화되고 1-1 빈 방(0명)으로 다시 시작합니다.\n계속할까요?`,
+    '방 초기화',
+    () => {
+      const code = state.code || 'DICE-4821';
+      undoStack = [];
+      state = createNewRoom(code);
+      myPlayerId = null;
+      toast('방이 1-1 빈 방(0명)으로 초기화되었습니다.', 'info');
+      commitState();
+    }
+  );
+}
+
+function requestDiscardFromBag(i) {
+  const c = state.bag[i];
+  if (!c) return;
+  openConfirmModal(
+    '가방 카드 버리기',
+    `[${c.name}] (${rarityStars(c.rarity)} · ${getCardSlots(c)}칸)을(를) 영구적으로 버립니다.\n코인은 돌려받지 못합니다.`,
+    '버리기',
+    () => {
+      pushUndo(`버리기(${c.name})`);
+      discardFromBag(i);
+    }
+  );
+}
+
+function clearStatusesObj(st) {
+  if (!st) return;
+  st.frozen = false; st.burn = false; st.seal = 0; st.fury = 0;
+  st.evade = 0; st.poison = 0; st.bleed = 0; st.stun = false;
+}
+
+function gmAdjustBossHp(pct) {
+  if (!state?.boss) return;
+  pushUndo(`GM 보스 HP ${pct>0?'+':''}${pct}%`);
+  const delta = Math.round(state.boss.maxHp * (pct / 100));
+  state.boss.hp = Math.max(0, Math.min(state.boss.maxHp, state.boss.hp + delta));
+  logMsg(`[GM] 보스 HP ${delta>=0?'+':''}${delta} 조절 (${state.boss.hp}/${state.boss.maxHp})`);
+  toast(`[GM] 보스 HP ${pct>0?'+':''}${pct}% 적용`, 'info');
+  commitState();
+}
+
+function gmClearBossBreak() {
+  if (!state?.boss) return;
+  pushUndo('GM 보스 브레이크 해제');
+  state.boss.broken = false; state.boss.brk = 0;
+  logMsg('[GM] 보스 브레이크 상태 및 게이지를 초기화했습니다.');
+  toast('[GM] 보스 브레이크 해제', 'info');
+  commitState();
+}
+
+function gmClearBossDoom() {
+  if (!state?.boss) return;
+  pushUndo('GM 전멸기 쉴드 제거');
+  state.boss.doomWarn = false; state.boss.doomShield = 0; state.boss.doomJustWarned = false;
+  logMsg('[GM] 보스 전멸기 예고 및 임시 쉴드를 즉시 제거했습니다.');
+  toast('[GM] 전멸기 쉴드 제거', 'ok');
+  commitState();
+}
+
+function gmAdjustPartyHp(delta) {
+  pushUndo(`GM 파티 HP ${delta>0?'+':''}${delta}`);
+  state.players.forEach(p => {
+    if (!p.alive && delta > 0) return;
+    p.hp = Math.max(0, Math.min(p.maxHp, p.hp + delta));
+    if (p.hp === 0) p.alive = false;
+  });
+  logMsg(`[GM] 파티 전체 생존자 HP ${delta>=0?'+':''}${delta} 조절`);
+  toast(`[GM] 파티 HP ${delta>=0?'+':''}${delta}`, 'info');
+  commitState();
+}
+
+function gmCleanseParty() {
+  pushUndo('GM 파티 전체 상태이상 해제');
+  state.players.forEach(p => clearStatusesObj(p.statuses));
+  logMsg('[GM] 파티 전체 상태이상을 해제했습니다.');
+  toast('[GM] 전체 상태이상 해제', 'ok');
+  commitState();
+}
+
+function gmAdjustCoins(delta) {
+  pushUndo(`GM 코인 ${delta>0?'+':''}${delta}C`);
+  state.coins = Math.max(0, state.coins + delta);
+  logMsg(`[GM] 파티 코인 ${delta>=0?'+':''}${delta}C 조절 (현재 ${state.coins}C)`);
+  toast(`[GM] 코인 ${delta>=0?'+':''}${delta}C`, 'info');
+  commitState();
+}
+
+function gmAdjustPlayerHp(pid, delta) {
+  const p = state.players.find(x => x.id === pid);
+  if (!p) return;
+  pushUndo(`GM ${p.name} HP ${delta>0?'+':''}${delta}`);
+  p.hp = Math.max(0, Math.min(p.maxHp, p.hp + delta));
+  if (p.hp === 0) p.alive = false;
+  else p.alive = true;
+  logMsg(`[GM] ${p.name} HP ${delta>=0?'+':''}${delta} (${p.hp}/${p.maxHp})`);
+  commitState();
+}
+
+function gmRevivePlayer(pid) {
+  const p = state.players.find(x => x.id === pid);
+  if (!p) return;
+  pushUndo(`GM ${p.name} 부활`);
+  p.alive = true;
+  p.hp = Math.max(Math.round(p.maxHp * 0.5), p.hp);
+  logMsg(`[GM] ${p.name} 긴급 부활 (HP ${p.hp}/${p.maxHp})`);
+  toast(`[GM] ${p.name} 부활 완료`, 'ok');
+  commitState();
+}
+
+function gmCleansePlayer(pid) {
+  const p = state.players.find(x => x.id === pid);
+  if (!p) return;
+  pushUndo(`GM ${p.name} 상태이상 해제`);
+  clearStatusesObj(p.statuses);
+  logMsg(`[GM] ${p.name} 상태이상 해제`);
+  commitState();
+}
+
+function gmChangePlayerClass(pid, newClassId) {
+  const p = state.players.find(x => x.id === pid);
+  const cls = CLASSES.find(c => c.id === newClassId);
+  if (!p || !cls || p.classId === newClassId) return;
+  const dup = state.players.find(x => x.id !== pid && x.classId === newClassId);
+  if (dup) { toast(`이미 ${dup.name}님이 [${cls.name}] 직업을 사용 중입니다.`, 'err'); render(); return; }
+  pushUndo(`GM ${p.name} 직업 변경(${cls.name})`);
+  p.classId = cls.id;
+  p.classCards = cls.cards.map(c => ({ ...JSON.parse(JSON.stringify(c)), enhanced:false, usedCount:0, socketed:[], locked:false, countdownProg:0, onceUsed:false }));
+  logMsg(`[GM] ${p.name} 직업을 [${cls.name}](으)로 변경했습니다.`);
+  toast(`${p.name} → ${cls.name} 변경 완료`, 'ok');
+  commitState();
+}
+
+function requestRemovePlayer(pid) {
+  const p = state.players.find(x => x.id === pid);
+  if (!p) return;
+  openConfirmModal(
+    '플레이어 자리 제거',
+    `[${p.name}] (${CLASSES.find(c=>c.id===p.classId)?.name||''}) 플레이어를 방에서 제거할까요?
+제거하면 해당 직업 잠금이 해제됩니다.`,
+    '제거',
+    () => {
+      pushUndo(`플레이어 제거(${p.name})`);
+      state.players = state.players.filter(x => x.id !== pid);
+      if (!state.players.some(x => x.id === myPlayerId)) myPlayerId = state.players[0]?.id || null;
+      syncPartyScaling();
+      logMsg(`[GM] ${p.name} 플레이어가 방에서 제거되었습니다.`);
+      toast(`${p.name} 제거 완료`, 'info');
+      commitState();
+    }
+  );
+}
+
+
+// ===================== TUTORIAL & RULES / CLASS CODEX MODAL =====================
+let tutRole = 'phone';
+let tutStep = 0;
+let rulesTab = 'basic';
+let rulesQuery = '';
+
+const TUTORIAL_STEPS = {
+  phone: [
+    { icon:'🎲', title:'1. 실물 주사위 눈을 트레이에 담기', body:'실제 주사위를 굴린 뒤, 화면 상단의 <b>1 ~ 6 큰 버튼</b>을 눌러 나온 눈을 트레이에 입력하세요. (잘못 눌렀다면 주사위 아이콘을 탭해 지울 수 있습니다.)' },
+    { icon:'🧩', title:'2. 주사위를 골라 카드에 꽂기', body:'트레이의 주사위를 선택하고 조건에 맞는 <b>내 스킬 카드 슬롯</b>을 누르세요. <b>1칸/2칸</b> 카드와 <b>직업 전용 0칸</b> 카드가 있으며, 홀짝·최대·최소·카운트다운 조건을 맞추면 대기열에 등록됩니다.' },
+    { icon:'⚡', title:'3. 위기엔 공동 스킬 활용하기', body:'남는 주사위 눈은 공용 <b>엑조드 파이어</b>에 쌓입니다. 아군이 쓰러졌다면 <b>공동 부활(전투당 최대 2회)</b>에 눈을 기부해 50% HP로 살릴 수 있고, 보스 전멸기는 <b>리미트 브레이크(합동기)</b>로 차단할 수 있습니다.' },
+    { icon:'✅', title:'4. 턴 완료 누르고 TV 보며 대기', body:'주사위를 다 썼다면 <b>턴 완료</b> 버튼을 누르고 TV 관전 화면을 함께 지켜보세요. <b>상점/강화</b>는 각 지역의 <b>x-2 / x-4</b> 클리어 후에만 열리며, 장착 카드는 다른 파티원과 공유할 수 없습니다.' }
+  ],
+  gm: [
+    { icon:'⚔️', title:'1. 일괄 정산 → 보스 턴 순서', body:'모든 플레이어가 완료(초록 점)되면 <b>일괄 정산</b>을 누르세요. 미완료 인원이나 남은 주사위가 있으면 자동으로 경고 모달이 뜨니 안심하고 진행한 뒤 <b>보스 턴 실행</b>을 누르면 됩니다.' },
+    { icon:'🚨', title:'2. 60% / 30% 페이즈 & 전멸기 안내', body:'5~7지역 보스는 HP <b>60% · 30%</b>에서 전멸기를 예고하며 임시 쉴드를 두릅니다. 파티가 <b>1턴 안에 쉴드를 파훼</b>하거나 <b>리미트 브레이크(합동기)</b>를 발동해 차단하도록 안내하세요.' },
+    { icon:'🛒', title:'3. 상점 배분 · 이벤트 · 지역 결산', body:'각 지역 <b>x-2 / x-4</b> 클리어 시 열리는 상점에서 카드 가챠·리롤·포션을 파티와 합의해 배분하고, 보스 클리어 후 <b>지역 결산 MVP & 유물 3택1</b>을 선택하세요.' },
+    { icon:'🛠️', title:'4. 실수 시 되돌리기 & 긴급 GM 보정', body:'잘못 눌렀다면 상단의 <b>↩ 되돌리기</b>로 직전 상태(최대 5단계)로 바로 복구됩니다. 현장 밸런스 조정이 필요할 땐 <b>🛠️ GM 현장 조절</b> 패널을 펼쳐 조절하세요. 모든 조정은 <code>[GM]</code> 로그로 남습니다.' }
+  ]
+};
+
+function maybeShowTutorial(role) {
+  if (role !== 'phone' && role !== 'gm') return;
+  try {
+    if (localStorage.getItem('dice_rpg_tut_' + role + '_v1')) return;
+  } catch (e) {}
+  setTimeout(() => openTutorial(role, false), 120);
+}
+
+function openTutorial(role, force=false) {
+  tutRole = role === 'gm' ? 'gm' : 'phone';
+  tutStep = 0;
+  renderTutorialModal();
+}
+
+function tutNav(delta) {
+  const steps = TUTORIAL_STEPS[tutRole] || TUTORIAL_STEPS.phone;
+  const next = tutStep + delta;
+  if (next < 0) return;
+  if (next >= steps.length) { closeTutorial(true); return; }
+  tutStep = next;
+  renderTutorialModal();
+}
+
+function closeTutorial(markSeen=true) {
+  if (markSeen) {
+    try { localStorage.setItem('dice_rpg_tut_' + tutRole + '_v1', '1'); } catch (e) {}
+  }
+  closeModal();
+}
+
+function renderTutorialModal() {
+  const steps = TUTORIAL_STEPS[tutRole] || TUTORIAL_STEPS.phone;
+  const cur = steps[tutStep];
+  const isLast = tutStep === steps.length - 1;
+  document.getElementById('modalRoot').innerHTML = `
+  <div class="modal-bg" onclick="if(event.target===this)closeTutorial(true)">
+    <div class="modal-box max-w-md space-y-4 border border-amber-400/40">
+      <div class="flex items-center justify-between">
+        <span class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/30">${tutRole==='gm'?'🎛 진행자 폰(GM) 가이드':'📱 플레이어 폰 가이드'} (${tutStep+1}/${steps.length})</span>
+        <button class="text-xs text-slate-400 hover:text-white" onclick="closeTutorial(true)">건너뛰기</button>
+      </div>
+      <div class="panel-2 p-5 text-center space-y-3">
+        <div class="text-4xl">${cur.icon}</div>
+        <h3 class="text-base font-extrabold text-white">${cur.title}</h3>
+        <p class="text-sm text-slate-300 leading-relaxed">${cur.body}</p>
+      </div>
+      <div class="flex items-center justify-between gap-2">
+        <button class="btn text-xs py-1.5 px-3" ${tutStep===0?'disabled':''} onclick="tutNav(-1)">← 이전</button>
+        <div class="flex gap-1.5">
+          ${steps.map((_,i)=>`<span class="w-2 h-2 rounded-full ${i===tutStep?'bg-amber-400':'bg-slate-600'}"></span>`).join('')}
+        </div>
+        <button class="btn btn-amber text-xs py-1.5 px-3.5 font-bold" onclick="tutNav(1)">${isLast?'시작하기':'다음 →'}</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+function canViewGmTips() {
+  return viewMode === 'gm' || viewMode === 'split';
+}
+
+function openRulesModal(tab='basic') {
+  const safeTab = (tab === 'gm' && !canViewGmTips()) ? 'basic' : (tab || 'basic');
+  rulesTab = safeTab;
+  rulesQuery = '';
+  renderRulesModal();
+}
+
+function setRulesTab(tab) {
+  rulesTab = (tab === 'gm' && !canViewGmTips()) ? 'basic' : tab;
+  renderRulesModal();
+}
+
+function setRulesQuery(q) {
+  rulesQuery = (q || '').trim().toLowerCase();
+  const body = document.getElementById('rulesBody');
+  if (body) body.innerHTML = buildRulesBody();
+}
+
+function buildRulesBody() {
+  const q = rulesQuery;
+  const match = (txt) => !q || String(txt).toLowerCase().includes(q);
+  if (rulesTab === 'basic') {
+    return `
+      <div class="space-y-3 text-xs leading-relaxed text-slate-300">
+        <div class="panel-2 p-3 space-y-1.5">
+          <div class="font-bold text-amber-300 text-sm">턴 진행 순서</div>
+          <ol class="list-decimal list-inside space-y-1">
+            <li>모든 생존 플레이어가 실물 주사위를 굴리고 <b>1~6 버튼</b>으로 폰 트레이에 입력합니다.</li>
+            <li>주사위를 내 카드 슬롯에 꽂아 대기열에 등록하고, 모두 쓰면 <b>턴 완료</b>를 누릅니다.</li>
+            <li>진행자가 <b>일괄 정산</b> → <b>보스 턴 실행</b>을 차례로 진행합니다.</li>
+            <li>보스 HP가 0이 되면 승리! <b>x-2 / x-4</b> 클리어 시 상점이 자동으로 열립니다.</li>
+          </ol>
+        </div>
+        <div class="panel-2 p-3 space-y-2">
+          <div class="font-bold text-sky-300 text-sm">5~10인 자동 스케일링 요약</div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-[11px] border-collapse tnum">
+              <thead><tr class="text-slate-400 border-b border-white/10"><th class="text-left py-1">항목</th><th>5인</th><th>7인</th><th>9인</th><th>10인</th></tr></thead>
+              <tbody class="divide-y divide-white/5 text-center">
+                <tr><td class="text-left py-1">보스 체력 비례</td><td>4.25배</td><td>5.95배</td><td>7.65배</td><td>8.50배</td></tr>
+                <tr><td class="text-left py-1">공용 가방 칸수</td><td>10칸</td><td>14칸</td><td>18칸</td><td>20칸</td></tr>
+                <tr><td class="text-left py-1">엑조드 파이어 목표</td><td>125</td><td>175</td><td>225</td><td>250</td></tr>
+                <tr><td class="text-left py-1">공동 부활 주사위 합</td><td>12</td><td>15</td><td>20</td><td>22</td></tr>
+                <tr><td class="text-left py-1">보스 강타 횟수</td><td>1회</td><td>1회</td><td>2회</td><td>2회</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="text-[11px] text-slate-400">전멸(전원 HP 0) 시 패배하며, 진행자는 <b>↩ 되돌리기</b> 또는 <b>방 초기화</b>로 재시작할 수 있습니다.</div>
+        </div>
+        <div class="panel-2 p-3 space-y-1.5">
+          <div class="font-bold text-emerald-300 text-sm">입장 · 재입장 & 자주 헷갈리는 점</div>
+          <ul class="list-disc list-inside space-y-1 text-[11px]">
+            <li><b>코인은 파티 공용</b>: 전투·보상으로 얻은 코인은 한곳에 모여, 파티원 모두가 함께 상점 구매·포션·카드 강화에 사용합니다.</li>
+            <li><b>직업 중복 불가 & 재입장</b>: 이미 다른 친구가 고른 직업은 <b>선택됨 (닉네임)</b>으로 잠깁니다. 기존 닉네임을 입력하면 진행 상태를 유지한 채 바로 재입장합니다.</li>
+            <li><b>사망(HP 0) 상태</b>: 행동과 주사위 기부가 불가능하며, 아군의 <b>공동 부활(전투당 2회, HP 50%)</b>·이벤트·지역 클리어·GM 부활로만 복귀합니다.</li>
+            <li><b>턴 완료 후 수정</b>: <b>턴 완료</b>를 누르면 잉여 주사위가 즉시 <b>엑조드 파이어</b>에 누적되므로 직접 되돌릴 수 없습니다. 실수했다면 진행자에게 <b>↩ 되돌리기</b>를 요청하세요.</li>
+          </ul>
+        </div>
+      </div>`;
+  }
+  if (rulesTab === 'cards') {
+    return `
+      <div class="space-y-3 text-xs leading-relaxed text-slate-300">
+        <div class="panel-2 p-3 space-y-1.5">
+          <div class="font-bold text-amber-300 text-sm">인벤토리(6칸) & 비공유 원칙</div>
+          <ul class="list-disc list-inside space-y-1">
+            <li>각 플레이어는 <b>총 6칸</b>의 빈 인벤토리(<b>0/6칸</b>)로 출발하며, 공용 카드 풀은 총 <b>${CARD_CATALOG.length}장</b>(★${CARD_CATALOG.filter(c=>c.rarity===1).length} / ★★${CARD_CATALOG.filter(c=>c.rarity===2).length} / ★★★${CARD_CATALOG.filter(c=>c.rarity===3).length})입니다.</li>
+            <li><b>직업 전용 카드 2장</b>은 <b>0칸 · 직업 귀속</b>으로 기본 장착(해제 불가)되며, 일반 카드는 공용 가방이 만석이 아닐 때 카드 하단 <b>🎒 가방으로</b> 버튼으로 자유롭게 해제·교체할 수 있습니다.</li>
+            <li><b>공용 가방은 배분 전 보관함</b>입니다. 누구든 상점·보상 카드를 공용 가방에서 꺼내 장착할 수 있지만, <b>한 번 꺼내 장착한 카드는 그 사람 전속</b>이 되어 다른 사람이 빌리거나 중복 장착·공유할 수 없습니다.</li>
+            <li><b>공용 가방(인원수 × 2칸 · 5인 10칸 ~ 10인 20칸)</b>이 가득 차면 새 카드 수령·구매가 차단됩니다. <b>장착 / 판매 / 버리기</b>로 먼저 비우세요.</li>
+          </ul>
+        </div>
+        <div class="panel-2 p-3 space-y-2">
+          <div class="font-bold text-emerald-300 text-sm">성급(희귀도) · 가격 · [E] 강화 (파티 공용 코인)</div>
+          <table class="w-full text-[11px] border-collapse tnum">
+            <thead><tr class="text-slate-400 border-b border-white/10"><th class="text-left py-1">성급</th><th>구매가</th><th>판매가</th><th>[E] 강화 비용</th></tr></thead>
+            <tbody class="divide-y divide-white/5 text-center">
+              <tr><td class="text-left py-1">★ 일반</td><td>30C</td><td>10C</td><td>25C</td></tr>
+              <tr><td class="text-left py-1 text-sky-300">★★ 고급</td><td>65C</td><td>25C</td><td>45C</td></tr>
+              <tr><td class="text-left py-1 text-amber-300">★★★ 전설</td><td>120C</td><td>50C</td><td>75C</td></tr>
+            </tbody>
+          </table>
+          <div class="text-[11px] text-slate-400">[E] 강화 시 피해·회복 수치가 상승하며, 일부 <b>2칸 카드는 1칸으로 축소</b>되어 덱 압축 효율이 올라갑니다.</div>
+        </div>
+      </div>`;
+  }
+  if (rulesTab === 'status') {
+    const list = [
+      { ic:'❄️', nm:'빙결', fx:'주사위 눈이 1로 고정되거나 고눈 사용이 제한됩니다.', tip:'정화/해독제 카드로 해제하거나 낮은 눈 조건 카드에 쓰세요.' },
+      { ic:'🔥', nm:'발화', fx:'지속 화염 피해를 입거나 턴 종료 시 체력이 줄어듭니다.', tip:'보호막·파티 힐로 상쇄하고 정화 계열 카드로 우선 해제하세요.' },
+      { ic:'🔒', nm:'봉인', fx:'장착 카드 1장이 다음 턴까지 잠겨 사용할 수 없습니다.', tip:'직업 전용 카드나 남아 있는 다른 슬롯 카드를 활용하세요.' },
+      { ic:'😡', nm:'분노', fx:'다음 공격/회복/보호막 카드 1회의 효과가 <b>2배</b>로 증폭됩니다.', tip:'가장 강한 고효율 2칸·전설 카드에 맞춰 터뜨리는 것이 핵심!' },
+      { ic:'💨', nm:'회피', fx:'보스의 다음 광역 또는 단일 강타 피해를 1회 무효화합니다.', tip:'위기 턴에 미리 감아두면 다운을 크게 줄일 수 있습니다.' },
+      { ic:'☠️', nm:'고정 중독·출혈', fx:'보스에 걸린 중독(중첩당 피해 4)·출혈(중첩당 피해 3)은 <b>매 턴 줄어들지 않고 전투 내내 쌓인 채 유지</b>되며, <b>지역·인원별 최대 지속 피해 상한</b>까지만 적용됩니다(상한 이상은 더 쌓여도 추가 피해 없음).', tip:'장기전일수록 유리하며, 상한에 도달한 뒤에는 브레이크·직딜에 집중하세요!' },
+      { ic:'⚡', nm:'통합 마비', fx:'이번 턴 주사위 1개를 강제로 소모하거나 행동이 제한됩니다.', tip:'사용 가능한 나머지 주사위로 공동 스킬/회복을 우선 챙기세요.' }
+    ].filter(x => match(x.nm + ' ' + x.fx + ' ' + x.tip));
+    return `<div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">${list.map(x => `
+      <div class="panel-2 p-2.5 space-y-1">
+        <div class="font-bold text-sm">${x.ic} ${x.nm}</div>
+        <div class="text-slate-300">${x.fx}</div>
+        <div class="text-[11px] text-emerald-300">대처: ${x.tip}</div>
+      </div>`).join('') || '<div class="text-slate-400 p-2">검색 결과가 없습니다.</div>'}</div>`;
+  }
+  if (rulesTab === 'boss') {
+    return `
+      <div class="space-y-2.5 text-xs leading-relaxed text-slate-300">
+        <div class="panel-2 p-3 space-y-1">
+          <div class="font-bold text-orange-300 text-sm">🔥 엑조드 파이어 (목표치: 인원수 × 25 · 5인 125 ~ 10인 250)</div>
+          <div>남는 잉여 주사위 눈이 자동 누적됩니다. 게이지가 가득 차면 발사해 보스에게 큰 고정 피해(인원 비례, 유물 시 강화)를 줍니다.</div>
+        </div>
+        <div class="panel-2 p-3 space-y-1">
+          <div class="font-bold text-emerald-300 text-sm">✨ 공동 부활 (전투당 최대 2회)</div>
+          <div>파티원들이 남는 주사위를 기부해 <b>인원수에 따라 12~22</b>의 주사위 합(<b>5인 12 · 7인 15 · 9인 20 · 10인 22</b>)을 채우면 쓰러진 아군 최대 2명을 <b>HP 50%</b>로 부활시킵니다.</div>
+        </div>
+        <div class="panel-2 p-3 space-y-1">
+          <div class="font-bold text-yellow-300 text-sm">⚡ 리미트 브레이크 (합동기 · 100%)</div>
+          <div>주사위 소모와 광역 피격으로 충전되며(보스전당 약 1회 클라이맥스), 발동 시 큰 피해 + 전원 HP +15 + 게이지 +2 + <b>보스 전멸기 즉시 차단!</b></div>
+        </div>
+        <div class="panel-2 p-3 space-y-1.5">
+          <div class="font-bold text-rose-300 text-sm">🚨 보스 패턴 · 브레이크 · 지속 피해 상한 · 전멸기</div>
+          <div>보스는 주사위를 굴리지 않고 <b>예고된 광역 + 강타(5~7인 1회 / 8~10인 2회) + 60%/30% 페이즈 패턴</b>으로 행동합니다.</div>
+          <div><b>행동 방해(빙결·마비·봉인)</b>는 보스를 바로 멈추지 않고 브레이크 게이지를 채웁니다. 브레이크가 터지면 보스 행동이 취소되고 받는 피해가 25% 늘어나며, 이후 다음 브레이크 요구량이 <b>2씩 늘어나</b> 계속 멈춰 세울 수 없습니다.</div>
+          <div>중독(중첩당 4)·출혈(중첩당 3)은 <b>줄어들지 않고 계속 쌓이지만</b>, <b>지역·인원별 최대 지속 피해 상한</b>까지만 적용됩니다(상한 이상은 더 쌓여도 추가 피해 없음). 5~7지역 보스는 <b>60% / 30%</b>에 전멸기 예고 + 임시 쉴드를 두르며 <b>다음 턴 전까지</b> 파훼하거나 합동기로 막아야 합니다. 매 턴 주어지는 <b>협동 돌발 미션</b> 달성 시 보너스 보상도 지급됩니다.</div>
+        </div>
+      </div>`;
+  }
+  if (rulesTab === 'shop') {
+    return `
+      <div class="space-y-2.5 text-xs leading-relaxed text-slate-300">
+        <div class="panel-2 p-3 space-y-1">
+          <div class="font-bold text-amber-300 text-sm">🛒 상점 오픈 규칙 (x-2 / x-4 클리어)</div>
+          <div>상점은 각 지역의 <b>중간(x-2)</b> 및 <b>보스 직전(x-4)</b> 클리어 후에만 자동 오픈됩니다. <b>코인은 파티 공용</b>으로 다 같이 모아 상점 구매·포션·카드 강화에 사용하며, 시작 <b>75C</b>, 일반전 <b>1지역 40C ~ 7지역 100C</b>, 보스전 <b>1지역 90C ~ 7지역 240C</b>, 지역 MVP 보너스 <b>+40C</b>가 지급됩니다.</div>
+        </div>
+        <div class="panel-2 p-3 space-y-2">
+          <div class="font-bold text-emerald-300 text-sm">🎲 성급 우선 유니크 가챠 확률표 (중복 제외)</div>
+          <table class="w-full text-[11px] border-collapse tnum">
+            <thead><tr class="text-slate-400 border-b border-white/10"><th class="text-left py-1">구간</th><th>★ 일반</th><th class="text-sky-300">★★ 고급</th><th class="text-amber-300">★★★ 전설</th></tr></thead>
+            <tbody class="divide-y divide-white/5 text-center">
+              <tr><td class="text-left py-1">초반 (1~2지역)</td><td>75%</td><td>22%</td><td>3%</td></tr>
+              <tr><td class="text-left py-1">중반 (3~4지역)</td><td>52%</td><td>38%</td><td>10%</td></tr>
+              <tr><td class="text-left py-1">후반 (5~7지역)</td><td>30%</td><td>50%</td><td>20%</td></tr>
+            </tbody>
+          </table>
+          <div class="text-[11px] text-slate-400">성급을 먼저 추첨한 뒤 <b>아직 사거나 갖지 않은 카드</b>만 뽑습니다. <b>상점에서 한 번 구매한 카드</b>는 판매하거나 버려도 다시 상점에 나오지 않지만, 전리품·이벤트로만 얻은 카드는 판매하거나 버려 보유 목록에서 빠지면 다시 등장할 수 있습니다.</div>
+        </div>
+        <div class="panel-2 p-3 space-y-1">
+          <div class="font-bold text-sky-300 text-sm">리롤 · 포션 · 1회성 강화</div>
+          <div>리롤 비용은 <b>15C → 30C → 50C</b>(유물 할인 가능), 전원 체력 20% 회복 포션은 <b>1지역 40C ~ 7지역 70C</b>(지역마다 +5C)입니다. 상점마다 1회성 [E] 강화를 진행할 수 있습니다.</div>
+        </div>
+        <div class="panel-2 p-3 space-y-1">
+          <div class="font-bold text-fuchsia-300 text-sm">❓ 투표 이벤트 · 🏆 MVP 칭호 & 유물 3택1</div>
+          <div>돌발 이벤트는 파티가 A/B 중 투표로 결정합니다. 각 지역 보스(x-5) 클리어 시 <b>4개 부문 MVP 칭호</b>와 보너스 코인, 그리고 <b>파티 공용 유물 3택1</b>이 주어집니다.</div>
+        </div>
+      </div>`;
+  }
+  if (rulesTab === 'classes') {
+    const filtered = CLASSES.filter(c => match(c.name + ' ' + c.role + ' ' + c.gimmick + ' ' + c.cards.map(k=>k.name+' '+k.desc).join(' ')));
+    return `<div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">${filtered.map(c => `
+      <div class="panel-2 p-2.5 space-y-1.5">
+        <div class="flex items-center justify-between gap-1">
+          <span class="font-extrabold text-sm text-amber-200">${c.name}</span>
+          <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-white/10">${c.role}</span>
+        </div>
+        <div class="text-[11px] text-sky-300">기믹: ${c.gimmick}</div>
+        <div class="space-y-1 pt-1 border-t border-white/10">
+          ${c.cards.map(k => `<div class="text-[11px]"><b class="text-white">${k.name}</b> <span class="text-slate-400">(${k.desc})</span></div>`).join('')}
+        </div>
+      </div>`).join('') || '<div class="text-slate-400 p-2">검색 결과가 없습니다.</div>'}</div>`;
+  }
+  if (!canViewGmTips()) return `<div class="text-xs text-slate-400 p-3">진행자 전용 탭은 진행자 코드(GM/TEST)로 입장한 경우에만 볼 수 있습니다.</div>`;
+  return `
+    <div class="space-y-2.5 text-xs leading-relaxed text-slate-300">
+      <div class="panel-2 p-3 space-y-1">
+        <div class="font-bold text-amber-300 text-sm">실수 방지 & 되돌리기</div>
+        <div><b>일괄 정산</b> 시 미완료/남은 주사위 인원이 있으면 경고 모달이 뜹니다. <b>↩ 되돌리기</b>는 최근 5개 주요 작업(정산, 보스 턴, 상점, 이동, GM 조절)을 원클릭으로 복구합니다.</div>
+      </div>
+      <div class="panel-2 p-3 space-y-1">
+        <div class="font-bold text-fuchsia-300 text-sm">🛠️ GM 현장 조절 & 시뮬레이터</div>
+        <div>보스 HP/공격력 <b>0.7×~1.6× 슬라이더</b>, 보스 ±10%, 브레이크/전멸기 쉴드 제거, 파티 HP ±20/정화/코인 ±30C, 개별 ±15/부활/정화를 지원합니다. 모든 조절은 <code>[GM]</code> 로그로 남습니다.</div>
+      </div>
+      <div class="panel-2 p-3 space-y-1">
+        <div class="font-bold text-emerald-300 text-sm">접속 코드 · 백업 · Firebase</div>
+        <div>기본 코드는 GM <code>GM-7777</code>, TV <code>TV-7777</code>, 통합 테스트 <code>TEST-7777</code>이며 GM 화면에서 변경 가능합니다. <b>JSON 백업/불러오기</b>로 언제든 이어할 수 있고, <b>DEFAULT_FIREBASE_CONFIG</b>에 DB URL을 넣으면 링크 하나로 여러 기기에서 동시 접속됩니다.</div>
+      </div>
+    </div>`;
+}
+
+function renderRulesModal() {
+  const tabs = [
+    ['basic','기본 진행'],
+    ['cards','카드·인벤'],
+    ['status','상태이상 7종'],
+    ['boss','공동 스킬·보스'],
+    ['shop','상점·이벤트'],
+    ['classes','16직업 도감']
+  ];
+  if (canViewGmTips()) tabs.push(['gm','진행자 팁']);
+  document.getElementById('modalRoot').innerHTML = `
+  <div class="modal-bg" onclick="if(event.target===this)closeModal()">
+    <div class="modal-box max-w-3xl space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h3 class="text-lg font-extrabold">📖 규칙 설명서 &amp; ${CLASSES.length}직업 도감 (${CARD_CATALOG.length}장)</h3>
+        <div class="flex gap-1.5 items-center">
+          <button class="btn text-[11px] py-1 px-2" onclick="openTutorial('${viewMode==='gm'?'gm':'phone'}', true)">🎓 튜토리얼 다시 보기</button>
+          <button class="btn text-xs py-1 px-2.5" onclick="closeModal()">닫기</button>
+        </div>
+      </div>
+      <div class="flex flex-wrap gap-1.5 border-b border-white/10 pb-2">
+        ${tabs.map(([id, label]) => `<button class="btn text-xs py-1 px-2.5 ${rulesTab===id?'btn-primary':''}" onclick="setRulesTab('${id}')">${label}</button>`).join('')}
+      </div>
+      <input type="text" value="${rulesQuery}" oninput="setRulesQuery(this.value)" placeholder="키워드 검색 (예: 빙결, 저격수, 부활, 강화)..." class="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-1.5 text-xs">
+      <div id="rulesBody" class="max-h-[58vh] overflow-y-auto pr-1">${buildRulesBody()}</div>
+    </div>
+  </div>`;
+}
+
+// ===================== MODALS (SHOP / BAG / EVENT / FIREBASE) =====================
+function closeModal() { document.getElementById('modalRoot').innerHTML = ''; }
+
+function showShopModal() {
+  if (!state.shop) return;
+  const rerollCost = (state.shop.rerolls === 0 ? 15 : state.shop.rerolls === 1 ? 30 : 50) * (state.relics.includes('rel6') ? 0.5 : 1);
+  document.getElementById('modalRoot').innerHTML = `
+  <div class="modal-bg" onclick="if(event.target===this)closeModal()">
+    <div class="modal-box space-y-4">
+      <div class="flex items-center justify-between">
+        <div>
+          <h3 class="text-lg font-extrabold">🛒 상점 가챠 &amp; 파티 배분</h3>
+          <div class="text-xs text-slate-400">파티 공용 코인: <b class="text-yellow-300 tnum">${state.coins}C</b> · 가방: <b class="${state.bag.length>=getBagMax()?'text-red-300':''}">${state.bag.length}/${getBagMax()}</b> ${state.bag.length>=getBagMax()?`· <button class="underline text-red-300" onclick="openBagModal()">만석! 정리하기</button>`:''}</div>
+        </div>
+        <button class="btn text-xs" onclick="closeModal()">닫기</button>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        ${state.shop.items.map((it, idx) => `
+          <div class="${rarityClass(it.card.rarity)} rounded-xl p-3 space-y-2 ${it.sold?'opacity-40':''}">
+            <div class="flex justify-between text-xs"><span class="font-bold">${rarityStars(it.card.rarity)} · ${it.card.type} · ${getCardSlots(it.card)}칸</span><span class="font-bold text-yellow-300 tnum">${it.price}C</span></div>
+            <div class="font-bold">${it.card.name} <span class="text-xs text-slate-300">(${fmtReq(it.card)})</span></div>
+            <div class="text-xs text-slate-300">${it.card.desc}</div>
+            ${!it.sold ? `
+            <div class="flex flex-wrap gap-1.5 pt-1">
+              <button class="btn btn-primary text-xs py-1 px-2" onclick="buyShopItem(${idx}, 'bag')">가방 넣기</button>
+              <select class="bg-slate-900 border border-white/15 rounded-lg text-xs px-1.5" onchange="if(this.value)buyShopItem(${idx}, this.value)">
+                <option value="">파티원 배분...</option>
+                ${state.players.map(p=>`<option value="${p.id}">${p.name} (${p.inv.reduce((s,c)=>s+getCardSlots(c),0)}/6)</option>`).join('')}
+              </select>
+            </div>` : '<div class="text-xs text-emerald-300 font-bold">구매 완료</div>'}
+          </div>`).join('')}
+      </div>
+      <div class="flex flex-wrap gap-2 pt-2 border-t border-white/10">
+        <button class="btn btn-amber" onclick="rerollShop()">🔄 리롤 (${Math.round(rerollCost)}C)</button>
+        <button class="btn btn-green" ${state.shop.potionLeft<=0?'disabled':''} onclick="buyPotion()">🧪 전원 1/5 힐 포션 (${35 + state.region*5}C · 남음 ${state.shop.potionLeft})</button>
+        <button class="btn btn-primary" ${state.shop.enhUsed?'disabled':''} onclick="enhanceRandomCard()">⬆ 1회성 강화 [E] (★25/★★45/★★★75C)</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+function buyShopItem(idx, target) {
+  const it = state.shop.items[idx];
+  if (!it || it.sold) return;
+  if (state.coins < it.price) { toast('코인이 부족합니다!', 'err'); return; }
+  if (target === 'bag') {
+    if (state.bag.length >= getBagMax()) { toast(`공용 가방(${getBagMax()}칸) 만석! 먼저 판매·버리기로 비워주세요.`, 'err'); openBagModal(); return; }
+    state.bag.push(it.card);
+  } else {
+    const p = state.players.find(x=>x.id===target);
+    if (!p) return;
+    const used = p.inv.reduce((s,c)=>s+getCardSlots(c),0);
+    if (used + getCardSlots(it.card) > 6) { toast(`${p.name} 인벤토리(6칸)가 부족합니다.`, 'warn'); return; }
+    p.inv.push(it.card);
+  }
+  pushUndo(`상점 구매(${it.card.name})`);
+  state.coins -= it.price;
+  it.sold = true;
+  if (!Array.isArray(state.purchasedCardIds)) state.purchasedCardIds = [];
+  if (!state.purchasedCardIds.includes(it.card.id)) state.purchasedCardIds.push(it.card.id);
+  toast(`${it.card.name} 구매 완료!`, 'ok');
+  commitState(); showShopModal();
+}
+
+function rerollShop() {
+  const cost = Math.round((state.shop.rerolls === 0 ? 15 : state.shop.rerolls === 1 ? 30 : 50) * (state.relics.includes('rel6') ? 0.5 : 1));
+  if (state.coins < cost) { toast('코인이 부족합니다.', 'err'); return; }
+  state.coins -= cost;
+  openShopModal();
+}
+
+function buyPotion() {
+  const cost = 35 + state.region * 5;
+  if (state.coins < cost || state.shop.potionLeft <= 0) { toast('코인 부족 또는 품절', 'err'); return; }
+  state.coins -= cost; state.shop.potionLeft--;
+  state.players.forEach(p => { p.alive = true; p.hp = Math.min(p.maxHp, p.hp + Math.round(p.maxHp * 0.2)); });
+  toast('전원 체력 20% 회복!', 'ok');
+  commitState(); showShopModal();
+}
+
+function enhanceRandomCard() {
+  if (state.shop.enhUsed) return;
+  const p = getMe(); if (!p) return;
+  const c = p.inv.find(x => !x.enhanced);
+  if (!c) { toast('강화할 수 있는 카드가 없습니다.', 'warn'); return; }
+  const cost = c.rarity === 3 ? 75 : c.rarity === 2 ? 45 : 25;
+  if (state.coins < cost) { toast(`강화 코인 부족 (필요 ${cost}C)`, 'err'); return; }
+  c.enhanced = true; state.coins -= cost; state.shop.enhUsed = true;
+  toast(`${p.name}의 [${c.name}] → [E] 강화 완료! (-${cost}C)`, 'ok');
+  commitState(); showShopModal();
+}
+
+function openBagModal() {
+  const p = getMe(); if (!p) return;
+  const used = p.inv.reduce((s,c)=>s+getCardSlots(c),0);
+  document.getElementById('modalRoot').innerHTML = `
+  <div class="modal-bg" onclick="if(event.target===this)closeModal()">
+    <div class="modal-box space-y-3">
+      <div class="flex items-center justify-between">
+        <div><h3 class="text-lg font-extrabold">🎒 파티 공용 가방 (${state.bag.length}/${getBagMax()})</h3><div class="text-xs text-slate-400">현재 대상: ${p.name} (${used}/6칸) · <span class="text-amber-300">배분 전 보관함 · 장착 후 본인 전속(공유/대여 불가)</span></div></div>
+        <button class="btn text-xs" onclick="closeModal()">닫기</button>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        ${state.bag.length ? state.bag.map((c,i) => `
+          <div class="${rarityClass(c.rarity)} rounded-xl p-2.5 flex items-center justify-between gap-2">
+            <div><div class="font-bold text-sm">${c.name} <span class="text-xs text-slate-400">${rarityStars(c.rarity)} · ${getCardSlots(c)}칸</span></div><div class="text-xs text-slate-300">${c.desc}</div></div>
+            <div class="flex gap-1">
+              <button class="btn btn-primary text-xs py-1 px-2" onclick="equipFromBag(${i})">장착</button>
+              <button class="btn btn-amber text-xs py-1 px-2" onclick="sellFromBag(${i})">판매</button>
+              <button class="btn btn-red text-xs py-1 px-2" onclick="requestDiscardFromBag(${i})">버리기</button>
+            </div>
+          </div>`).join('') : '<div class="text-sm text-slate-500">가방이 비어 있습니다.</div>'}
+      </div>
+    </div>
+  </div>`;
+}
+
+function equipFromBag(i) {
+  const p = getMe(); if (!p) return;
+  const c = state.bag[i]; if (!c) return;
+  const used = p.inv.reduce((s,x)=>s+getCardSlots(x),0);
+  if (used + getCardSlots(c) > 6) { toast('인벤토리 6칸이 가득 찼습니다.', 'warn'); return; }
+  state.bag.splice(i,1); p.inv.push(c);
+  commitState(); openBagModal();
+}
+
+function discardFromBag(i) {
+  const c = state.bag[i]; if (!c) return;
+  state.bag.splice(i,1);
+  toast(`${c.name} 버림 (가방 ${state.bag.length}/${getBagMax()})`, 'info');
+  commitState(); openBagModal();
+}
+
+function sellFromBag(i) {
+  const c = state.bag[i]; if (!c) return;
+  pushUndo(`판매(${c.name})`);
+  const price = c.rarity===3?50:c.rarity===2?25:10;
+  state.bag.splice(i,1); state.coins += price;
+  toast(`${c.name} 판매 (+${price}C)`, 'ok');
+  commitState(); openBagModal();
+}
+
+function openEventModal() {
+  const ev = EVENTS[Math.floor(Math.random()*EVENTS.length)];
+  state.event = ev;
+  document.getElementById('modalRoot').innerHTML = `
+  <div class="modal-bg" onclick="if(event.target===this)closeModal()">
+    <div class="modal-box space-y-4">
+      <div class="flex justify-between items-center"><h3 class="text-lg font-extrabold">❓ ${ev.title}</h3><button class="btn text-xs" onclick="closeModal()">닫기</button></div>
+      <p class="text-sm text-slate-300">${ev.desc}</p>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <button class="panel-2 p-4 text-left hover:border-sky-400" onclick="pickEvent('${ev.a.code}')"><div class="text-xs text-sky-300 font-bold mb-1">선택지 A</div><div class="font-bold text-sm">${ev.a.label}</div></button>
+        <button class="panel-2 p-4 text-left hover:border-amber-400" onclick="pickEvent('${ev.b.code}')"><div class="text-xs text-amber-300 font-bold mb-1">선택지 B</div><div class="font-bold text-sm">${ev.b.label}</div></button>
+      </div>
+    </div>
+  </div>`;
+}
+
+function pickEvent(code) {
+  if (code==='heal30') state.players.forEach(p=>{if(p.alive)p.hp=Math.min(p.maxHp, p.hp+Math.round(p.maxHp*0.3));});
+  else if (code==='upg2') { let k=0; state.players.forEach(p=>{ const c=p.inv.find(x=>!x.enhanced); if(c&&k<2){c.enhanced=true;k++;} }); }
+  else if (code==='riskLeg') { if (state.bag.length >= getBagMax()) { toast(`공용 가방(${getBagMax()}칸)이 가득 찼습니다! 먼저 정리하세요.`, 'err'); openBagModal(); return; } state.nextBossHpMult=1.15; const legs=CARD_CATALOG.filter(c=>c.rarity===3&&!c.isCommon); state.bag.push(cloneCard(legs[Math.floor(Math.random()*legs.length)].id)); }
+  else if (code==='safeCoin') state.coins+=55;
+  else if (code==='shield25') state.shield+=25;
+  else if (code==='cash80') state.coins+=80;
+  else if (code==='reviveAll') state.players.forEach(p=>{p.alive=true; p.hp=Math.max(p.hp, Math.round(p.maxHp*0.5)); p.statuses.poison=0; p.statuses.bleed=0;});
+  else if (code==='exod50') state.exodProg += Math.round(state.exodMax*0.5);
+  toast('이벤트 선택 적용 완료!', 'ok');
+  closeModal(); commitState();
+}
+
+function pickRelic(id) {
+  state.relics.push(id);
+  state.relicChoices = null;
+  toast(`유물 [${RELICS.find(r=>r.id===id)?.name}] 획득!`, 'ok');
+  commitState();
+}
+
+function openFbModal() {
+  document.getElementById('modalRoot').innerHTML = `
+  <div class="modal-bg" onclick="if(event.target===this)closeModal()">
+    <div class="modal-box space-y-4">
+      <div class="flex justify-between items-center"><h3 class="text-lg font-extrabold">🔗 Firebase 실시간 DB 연동 설정</h3><button class="btn text-xs" onclick="closeModal()">닫기</button></div>
+      <div class="panel-2 p-3 text-xs text-slate-300 space-y-1">
+        <div class="font-bold text-amber-300">3단계 무료 연동 가이드</div>
+        <div>1. Firebase 콘솔에서 프로젝트 생성 → Realtime Database(테스트 모드) 만들기</div>
+        <div>2. 데이터베이스 URL(<code>https://...firebaseio.com</code>)을 아래에 붙여넣기</div>
+        <div>3. 저장 후 같은 방 코드를 입력하면 TV + 8~10대 폰이 실시간 동기화됩니다.</div>
+      </div>
+      <div class="space-y-2">
+        <label class="text-xs text-slate-400">Database URL</label>
+        <input id="fbDbUrl" value="${fbConfig?.databaseURL||''}" placeholder="https://my-dice-rpg-default-rtdb.firebaseio.com" class="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-xs">
+        <label class="text-xs text-slate-400">Project ID (선택)</label>
+        <input id="fbProj" value="${fbConfig?.projectId||''}" placeholder="my-dice-rpg" class="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-xs">
+      </div>
+      <div class="flex gap-2 justify-end">
+        <button class="btn btn-red text-xs" onclick="clearFbConfig()">연동 해제</button>
+        <button class="btn btn-primary text-xs" onclick="saveFbConfig()">저장 및 연결</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+function saveFbConfig() {
+  const url = document.getElementById('fbDbUrl').value.trim();
+  const projectId = document.getElementById('fbProj').value.trim();
+  if (!url) { toast('Database URL을 입력하세요.', 'warn'); return; }
+  fbConfig = { databaseURL: url, projectId };
+  try { localStorage.setItem('dice_rpg_fb_cfg', JSON.stringify(fbConfig)); } catch(e){}
+  startFbPolling();
+  pushFirebase();
+  closeModal();
+  toast('Firebase 연동 저장 완료!', 'ok');
+  render();
+}
+
+function clearFbConfig() {
+  fbConfig = null;
+  if (fbTimer) clearInterval(fbTimer);
+  try { localStorage.removeItem('dice_rpg_fb_cfg'); } catch(e){}
+  closeModal();
+  toast('로컬 실시간 모드로 전환했습니다.', 'info');
+  render();
+}
+
+function exportJson() {
+  if (!state) return;
+  const blob = new Blob([JSON.stringify(state, null, 2)], { type:'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `dice-rpg-${state.code}.json`;
+  a.click();
+  toast('백업 JSON 파일을 저장했습니다.', 'ok');
+}
+
+function triggerImportJson() { document.getElementById('importJsonInput').click(); }
+document.getElementById('importJsonInput').addEventListener('change', (e) => {
+  const file = e.target.files[0]; if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const parsed = JSON.parse(reader.result);
+      if (parsed && parsed.code && Array.isArray(parsed.players)) {
+        state = parsed; viewMode = 'tv'; myPlayerId = state.players[0]?.id || null; commitState();
+        toast('백업 불러오기 성공!', 'ok');
+      }
+    } catch (err) { toast('올바른 JSON 백업 파일이 아닙니다.', 'err'); }
+  };
+  reader.readAsText(file);
+});
+
+function enterRole(role) {
+  const code = (document.getElementById('lobbyCode')?.value || lobbyCodeDraft || 'DICE-4821').trim().toUpperCase();
+  const nick = (document.getElementById('lobbyNick')?.value || lobbyNickDraft || '').trim();
+  lobbyCodeDraft = code;
+  lobbyNickDraft = nick;
+
+  const latestRoom = (state && state.code === code) ? state : loadLocal(code);
+  const workingState = latestRoom || createNewRoom(code);
+
+  if (role === 'phone') {
+    if (!nick) {
+      lobbyJoinErr = '닉네임을 입력해 주세요!';
+      render();
+      return;
+    }
+    const existing = workingState.players.find(p => p.name === nick);
+    if (existing) {
+      state = workingState;
+      myPlayerId = existing.id;
+      try { localStorage.setItem('dice_rpg_last_nick', nick); } catch (e) {}
+      lobbyJoinErr = '';
+    } else {
+      if (workingState.players.length >= 10) {
+        lobbyJoinErr = '방이 가득 찼습니다! (최대 10인)';
+        render();
+        return;
+      }
+      if (!lobbySelectedClassId) {
+        lobbyJoinErr = '먼저 비어 있는 직업을 선택해 주세요!';
+        render();
+        return;
+      }
+      const conflict = workingState.players.find(p => p.classId === lobbySelectedClassId);
+      if (conflict) {
+        lobbyJoinErr = '방금 다른 플레이어가 선택한 직업입니다. 다른 직업을 골라주세요!';
+        lobbySelectedClassId = null;
+        state = workingState;
+        render();
+        return;
+      }
+      const clsIdx = CLASSES.findIndex(c => c.id === lobbySelectedClassId);
+      const np = createInitialPlayer(nick, clsIdx >= 0 ? clsIdx : 0);
+      workingState.players.push(np);
+      state = workingState;
+      syncPartyScaling();
+      myPlayerId = np.id;
+      try { localStorage.setItem('dice_rpg_last_nick', nick); } catch (e) {}
+      lobbyJoinErr = '';
+      lobbySelectedClassId = null;
+    }
+  } else {
+    state = workingState;
+    myPlayerId = state.players[0]?.id || null;
+    lobbyJoinErr = '';
+  }
+
+  viewMode = role;
+  initBroadcast();
+  if (fbConfig?.databaseURL) startFbPolling();
+  commitState();
+  maybeShowTutorial(role);
+}
+
+function quickDemo(cnt=9) {
+  const code = 'DICE-' + Math.floor(1000 + Math.random()*9000);
+  state = createNewRoom(code);
+  addSamplePlayers(cnt);
+  rollAllPlayers();
+  viewMode = 'split';
+  initBroadcast();
+  render();
+}
+
+loadFbConfig();
+initBroadcast();
+render();
+</script>
+</body>
+</html>
