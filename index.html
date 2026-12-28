@@ -419,7 +419,6 @@ let lobbyPreviewCode = '';
 let lobbyFbTimer = null;
 let isJoining = false;
 let fbTimer = null;
-let lastSyncTs = 0;
 let fbSyncStatus = { state: 'idle', msg: '', lastOkAt: 0 };
 
 function playSfx(type) {
@@ -439,6 +438,7 @@ function playSfx(type) {
 }
 
 function toast(msg, tone='info') {
+  if (simulationRunning) return;
   const wrap = document.getElementById('toastWrap');
   const el = document.createElement('div');
   const border = tone==='err'?'border-red-500/60 text-red-200':tone==='ok'?'border-emerald-500/60 text-emerald-200':tone==='warn'?'border-amber-500/60 text-amber-200':'border-sky-500/40 text-slate-100';
@@ -554,6 +554,7 @@ function createNewRoom(code) {
   const room = {
     code: normalizeRoomCode(code || makeRoomCode()),
     rev: 0,
+    turnPhase: 'players',
     ts: Date.now(),
     region: 1,
     stage: 1, // 1~5 per region
@@ -593,13 +594,22 @@ function getPartyN() { return Math.max(5, Math.min(10, (state?.players?.length) 
 function getBagMax(n) { const k = n || getPartyN(); return Math.max(10, Math.min(20, k * 2)); }
 function getExodMax(n) { const k = n || getPartyN(); return k * 25; }
 function getReviveMax(n) { const k = n || getPartyN(); return Math.max(12, Math.round(k * 2.2)); }
-function syncPartyScaling() {
-  if (!state) return;
-  const n = getPartyN();
-  state.exodMax = getExodMax(n);
-  state.reviveMax = getReviveMax(n);
-  const t = state.tuning || { hpMult:1, atkMult:1 };
-  state.boss = getBossForStage(state.region, state.stage, state.players.length || n, (state.nextBossHpMult || 1) * t.hpMult, t.atkMult);
+function syncPartyScaling(room=state) {
+  if (!room) return;
+  const n = Math.max(5, Math.min(10, room.players.length));
+  room.exodMax = getExodMax(n);
+  room.reviveMax = getReviveMax(n);
+  const t = room.tuning || { hpMult:1, atkMult:1 };
+  const boss = room.boss;
+  const scaled = getBossForStage(room.region, room.stage, room.players.length || n, (boss?.stageHpMult || 1) * t.hpMult, t.atkMult);
+  if (!boss) { room.boss = scaled; return; }
+  // Keep the same fight, including phase flags, status stacks and a defeated boss.
+  const ratio = boss.hp / boss.maxHp;
+  boss.hp = boss.hp > 0 ? Math.max(1, Math.round(ratio * scaled.maxHp)) : 0;
+  boss.maxHp = scaled.maxHp;
+  boss.dotCap = scaled.dotCap;
+  boss.atkPct = scaled.atkPct;
+  boss.aoePct = scaled.aoePct;
 }
 function addSamplePlayers(targetCount=9) {
   if (!state) state = createNewRoom();
@@ -630,20 +640,49 @@ function normalizeRoomCode(code) {
   return String(code || 'DICE-4821').trim().toUpperCase();
 }
 
-function playersSignature(room) {
-  const arr = Array.isArray(room?.players) ? room.players : [];
-  return JSON.stringify(arr.map(p => [p.id, p.name, p.classId, p.hp, !!p.alive, !!p.ready, (p.dice||[]).length, (p.usedDice||[]).length]));
+// Realtime Database omits empty arrays, including those inside players and cards.
+function hydrateRoom(room) {
+  if (!room || typeof room !== 'object' || Array.isArray(room)) return null;
+  function restoreList(owner, key) {
+    const list = owner[key];
+    if (!Array.isArray(list)) {
+      // RTDB can also return a numeric-keyed object for a sparse list.
+      owner[key] = list && typeof list === 'object'
+        ? Object.keys(list).filter(k => /^\d+$/.test(k)).map(k => list[k]) : [];
+    }
+    if (owner[key].includes(null)) owner[key] = owner[key].filter(v => v != null);
+    return owner[key];
+  }
+  function restoreCard(card, fallbackId) {
+    if (!card) return;
+    restoreList(card, 'socketed');
+    // Older saves could omit the uid after a GM changed a character's class.
+    if (!card.uid) card.uid = 'legacy_' + fallbackId;
+  }
+
+  for (const key of ['log', 'relics', 'purchasedCardIds']) restoreList(room, key);
+  restoreList(room, 'bag').forEach((card, i) => restoreCard(card, 'bag_' + i));
+  if (room.shop) {
+    restoreList(room.shop, 'items').forEach((item, i) => restoreCard(item.card, 'shop_' + i));
+  }
+  restoreList(room, 'players').forEach((p, index) => {
+    for (const key of ['dice', 'usedDice', 'savedDice']) restoreList(p, key);
+    restoreList(p, 'pendingActions').forEach(action => restoreList(action, 'vals'));
+    for (const key of ['inv', 'classCards']) {
+      restoreList(p, key).forEach((card, i) => restoreCard(card, index + '_' + key + '_' + i));
+    }
+  });
+  if (!['players', 'boss', 'won'].includes(room.turnPhase)) {
+    room.turnPhase = room.boss?.hp === 0 ? 'won' : 'players';
+  }
+  return room;
 }
 
 function isRemoteNewer(remote, local) {
-  if (!remote || !remote.code) return false;
+  if (!remote?.code) return false;
   if (!local || local.code !== remote.code) return true;
-  const rRev = remote.rev || 0;
-  const lRev = local.rev || 0;
-  if (rRev > lRev) return true;
-  if (rRev === lRev && (remote.ts || 0) > (local.ts || 0)) return true;
-  if (rRev >= lRev && playersSignature(remote) !== playersSignature(local)) return true;
-  return false;
+  if ((remote.rev || 0) !== (local.rev || 0)) return (remote.rev || 0) > (local.rev || 0);
+  return (remote.ts || 0) > (local.ts || 0);
 }
 
 function saveSessionTab() {
@@ -652,11 +691,13 @@ function saveSessionTab() {
     if (myPlayerId) sessionStorage.setItem('dice_rpg_tab_pid', myPlayerId);
     else sessionStorage.removeItem('dice_rpg_tab_pid');
     if (state?.code) sessionStorage.setItem('dice_rpg_tab_code', normalizeRoomCode(state.code));
+    else sessionStorage.removeItem('dice_rpg_tab_code');
   } catch (e) {}
 }
 
 function fbStatusBadgeHtml() {
   if (!fbConfig?.databaseURL) return '<span class="text-[11px] text-slate-400">⚡ 같은 브라우저 즉시 실시간 모드</span>';
+  if (pendingWrites.length) return '<span class="text-[11px] text-amber-200">저장 중…</span>';
   if (fbSyncStatus.state === 'err') {
     return `<span class="text-[11px] text-rose-300 font-semibold">⚠️ ${fbSyncStatus.msg || 'DB 연결 오류'}</span>`;
   }
@@ -666,9 +707,9 @@ function fbStatusBadgeHtml() {
   return '<span class="text-[11px] text-amber-200/90">🔄 실시간 DB 연결 확인 중...</span>';
 }
 
-function fbRoomUrl(code) {
-  const base = fbConfig.databaseURL.replace(/\/+$/, '');
-  const auth = fbConfig.apiKey ? `?auth=${encodeURIComponent(fbConfig.apiKey)}` : '';
+function fbRoomUrl(code, config=fbConfig) {
+  const base = config.databaseURL.replace(/\/+$/, '');
+  const auth = config.apiKey ? `?auth=${encodeURIComponent(config.apiKey)}` : '';
   return `${base}/rooms/${encodeURIComponent(normalizeRoomCode(code))}.json${auth}`;
 }
 
@@ -677,154 +718,188 @@ function loadFbConfig() {
     const raw = localStorage.getItem('dice_rpg_fb_cfg');
     if (raw) fbConfig = JSON.parse(raw);
   } catch (e) {}
-  if ((!fbConfig || !fbConfig.databaseURL) && DEFAULT_FIREBASE_CONFIG.databaseURL) {
+  if (fbConfig?.disabled) fbConfig = null;
+  else if (!fbConfig?.databaseURL && DEFAULT_FIREBASE_CONFIG.databaseURL) {
     fbConfig = { ...DEFAULT_FIREBASE_CONFIG };
   }
   fbSyncStatus = fbConfig?.databaseURL ? { state: 'idle', msg: '', lastOkAt: 0 } : { state: 'local', msg: '로컬 모드', lastOkAt: 0 };
 }
 
-function getAccessCodes() {
-  let saved = null;
-  try {
-    const raw = localStorage.getItem('dice_rpg_access_codes');
-    if (raw) saved = JSON.parse(raw);
-  } catch (e) {}
-  const roomCodes = state?.accessCodes || {};
+function getAccessCodes(room=state) {
+  const roomCodes = room?.accessCodes || {};
   return {
-    gm: (roomCodes.gm || saved?.gm || DEFAULT_ACCESS_CODES.gm).trim().toUpperCase(),
-    tv: (roomCodes.tv || saved?.tv || DEFAULT_ACCESS_CODES.tv).trim().toUpperCase(),
-    test: (roomCodes.test || saved?.test || DEFAULT_ACCESS_CODES.test).trim().toUpperCase()
+    gm: (roomCodes.gm || DEFAULT_ACCESS_CODES.gm).trim().toUpperCase(),
+    tv: (roomCodes.tv || DEFAULT_ACCESS_CODES.tv).trim().toUpperCase(),
+    test: (roomCodes.test || DEFAULT_ACCESS_CODES.test).trim().toUpperCase()
   };
 }
 
-function saveAccessCodes() {
+async function saveAccessCodes() {
   const gmVal = (document.getElementById('cfgGmCode')?.value || '').trim().toUpperCase();
   const tvVal = (document.getElementById('cfgTvCode')?.value || '').trim().toUpperCase();
   const testVal = (document.getElementById('cfgTestCode')?.value || '').trim().toUpperCase();
   if (!gmVal || !tvVal || !testVal) { toast('모든 코드를 비워둘 수 없습니다.', 'err'); return; }
   const codes = { gm: gmVal, tv: tvVal, test: testVal };
-  try { localStorage.setItem('dice_rpg_access_codes', JSON.stringify(codes)); } catch (e) {}
-  if (state) state.accessCodes = codes;
-  toast('접속 코드가 저장되었습니다!', 'ok');
+  state.accessCodes = codes;
   commitState();
+  await flushRoomWrites();
+  if (writeFailure || !sameValue(state?.accessCodes,codes)) return;
+  toast('접속 코드가 저장되었습니다!', 'ok');
 }
 
 function unlockRoleByCode() {
-  const roomCode = normalizeRoomCode(document.getElementById('lobbyCode')?.value || lobbyCodeDraft);
-  lobbyCodeDraft = roomCode;
-  const inputCode = (document.getElementById('lobbySecretCode')?.value || lobbySecretDraft || '').trim().toUpperCase();
-  lobbySecretDraft = inputCode;
-  const savedRoom = (lobbyPreviewRemote?.code === roomCode ? lobbyPreviewRemote : null) || loadLocal(roomCode);
-  let stored = null;
-  try { const raw = localStorage.getItem('dice_rpg_access_codes'); if (raw) stored = JSON.parse(raw); } catch (e) {}
-  const codes = {
-    gm: (savedRoom?.accessCodes?.gm || stored?.gm || DEFAULT_ACCESS_CODES.gm).trim().toUpperCase(),
-    tv: (savedRoom?.accessCodes?.tv || stored?.tv || DEFAULT_ACCESS_CODES.tv).trim().toUpperCase(),
-    test: (savedRoom?.accessCodes?.test || stored?.test || DEFAULT_ACCESS_CODES.test).trim().toUpperCase()
-  };
-  if (inputCode === codes.gm) { lobbySecretErr = ''; lobbySecretOpen = false; lobbySecretDraft = ''; enterRole('gm'); }
-  else if (inputCode === codes.tv) { lobbySecretErr = ''; lobbySecretOpen = false; lobbySecretDraft = ''; enterRole('tv'); }
-  else if (inputCode === codes.test) { lobbySecretErr = ''; lobbySecretOpen = false; lobbySecretDraft = ''; enterRole('split'); }
-  else { lobbySecretErr = '올바른 특수 코드가 아닙니다.'; render(); }
+  lobbySecretDraft = (document.getElementById('lobbySecretCode')?.value || lobbySecretDraft || '').trim().toUpperCase();
+  return enterRole(null, lobbySecretDraft);
 }
 
-function saveLocal() {
-  if (!state) return;
-  const code = normalizeRoomCode(state.code);
-  state.code = code;
-  try { localStorage.setItem('dice_rpg_room_' + code, JSON.stringify(state)); localStorage.setItem('dice_rpg_last_code', code); } catch (e) {}
+function saveLocal(room=state) {
+  if (!room) return;
+  try {
+    // A cloud session must never replace the offline save for this code.
+    if (!fbConfig?.databaseURL) localStorage.setItem('dice_rpg_room_' + room.code, JSON.stringify(room));
+    localStorage.setItem('dice_rpg_last_code', room.code);
+  } catch (e) {}
 }
 
 function loadLocal(code) {
   try {
     const raw = localStorage.getItem('dice_rpg_room_' + normalizeRoomCode(code));
-    return raw ? JSON.parse(raw) : null;
+    return raw ? hydrateRoom(JSON.parse(raw)) : null;
   } catch (e) { return null; }
+}
+
+// Only acknowledged room snapshots reach localStorage and other tabs.
+// A phone may queue several taps while a conditional write is in flight.
+const copyRoom = value => JSON.parse(JSON.stringify(value));
+let confirmedRoom = null;
+let sessionVersion = 0;
+let writeFailure = '';
+let roomBusy = false;
+const pendingWrites = [];
+let writePump = null;
+
+function syncStatus(error='') {
+  const msg = writeFailure || error;
+  fbSyncStatus = msg
+    ? { state:'err', msg, lastOkAt:fbSyncStatus.lastOkAt }
+    : { state:'ok', msg:'실시간 연결됨', lastOkAt:Date.now() };
 }
 
 function initBroadcast() {
   try {
     if (bc) bc.close();
     bc = new BroadcastChannel('dice_rpg_7regions');
-    bc.onmessage = (e) => {
-      const data = e.data;
-      if (!data || data.type !== 'state' || !data.state || !data.state.code) return;
-      const incoming = data.state;
-      incoming.code = normalizeRoomCode(incoming.code);
+    bc.onmessage = ({data}) => {
+      if (data?.type !== 'state' || !data.state?.code || isJoining || roomBusy || pendingWrites.length) return;
+      if (data.databaseURL !== (fbConfig?.databaseURL || '')) return;
+      const incoming = hydrateRoom(data.state);
+      const code = normalizeRoomCode(incoming.code);
       if (viewMode === 'lobby') {
-        const targetCode = normalizeRoomCode(lobbyCodeDraft);
-        if (incoming.code === targetCode && isRemoteNewer(incoming, lobbyPreviewRemote)) {
+        if (code === normalizeRoomCode(lobbyCodeDraft) && isRemoteNewer(incoming, lobbyPreviewRemote)) {
           lobbyPreviewRemote = incoming;
-          lobbyPreviewCode = targetCode;
-          render();
+          lobbyPreviewCode = code;
+          if (!document.activeElement?.id?.startsWith('lobby')) render();
         }
-        return;
-      }
-      if (state && incoming.code === normalizeRoomCode(state.code) && isRemoteNewer(incoming, state)) {
-        state = incoming;
-        if (!Array.isArray(state.players)) state.players = [];
-        lastSyncTs = state.ts || 0;
-        saveLocal();
-        render();
+      } else if (state?.code === code && isRemoteNewer(incoming, state)) {
+        acceptRemote(incoming);
       }
     };
   } catch (e) {}
 }
 
-async function fetchRoomFromFirebase(code, timeoutMs=3500) {
-  if (!fbConfig || !fbConfig.databaseURL) return { ok: false, error: 'no-config' };
-  const url = fbRoomUrl(code);
-  let timer = null;
-  const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
-  if (ctrl) timer = setTimeout(() => { try { ctrl.abort(); } catch(e){} }, timeoutMs);
-  try {
-    const r = await fetch(url, { method: 'GET', cache: 'no-store', signal: ctrl ? ctrl.signal : undefined });
-    if (timer) clearTimeout(timer);
-    if (!r.ok) {
-      const msg = (r.status === 401 || r.status === 403)
-        ? 'Firebase 권한 거부 (콘솔 규칙 확인 필요)'
-        : `Firebase 응답 오류 (HTTP ${r.status})`;
-      fbSyncStatus = { state: 'err', msg, lastOkAt: fbSyncStatus.lastOkAt };
-      return { ok: false, error: msg, status: r.status };
-    }
-    const data = await r.json();
-    if (data && typeof data === 'object') {
-      if (!Array.isArray(data.players)) data.players = [];
-      if (!Array.isArray(data.bag)) data.bag = [];
-      if (!Array.isArray(data.log)) data.log = [];
-      if (!Array.isArray(data.relics)) data.relics = [];
-      data.code = normalizeRoomCode(data.code || code);
-    }
-    fbSyncStatus = { state: 'ok', msg: '실시간 연결됨', lastOkAt: Date.now() };
-    return { ok: true, data: data || null };
-  } catch (e) {
-    if (timer) clearTimeout(timer);
-    const msg = 'Firebase 연결 지연/실패 (로컬 대기 중)';
-    fbSyncStatus = { state: 'err', msg, lastOkAt: fbSyncStatus.lastOkAt };
-    return { ok: false, error: msg };
+function rememberRoom(room, announce=false) {
+  confirmedRoom = copyRoom(room);
+  saveLocal(room);
+  if (announce) {
+    try { bc?.postMessage({type:'state', state:room, databaseURL:fbConfig?.databaseURL || ''}); } catch (e) {}
   }
 }
 
-function pushFirebase(roomOverride) {
-  const room = roomOverride || state;
-  if (!fbConfig || !fbConfig.databaseURL || !room) return Promise.resolve(false);
-  const url = fbRoomUrl(room.code);
-  return fetch(url, { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify(room) })
-    .then(r => {
-      if (!r.ok) {
-        const msg = (r.status === 401 || r.status === 403)
-          ? 'Firebase 쓰기 권한 거부 (콘솔 규칙 확인 필요)'
-          : `Firebase 저장 오류 (HTTP ${r.status})`;
-        fbSyncStatus = { state: 'err', msg, lastOkAt: fbSyncStatus.lastOkAt };
-        return false;
-      }
-      fbSyncStatus = { state: 'ok', msg: '실시간 연결됨', lastOkAt: Date.now() };
-      return true;
-    })
-    .catch(() => {
-      fbSyncStatus = { state: 'err', msg: 'Firebase 저장 실패 (네트워크 확인)', lastOkAt: fbSyncStatus.lastOkAt };
-      return false;
+function invalidateRoomControls() {
+  // Indices in a previously opened bag or shop no longer identify the same card.
+  if (document.querySelector('#modalRoot [data-room-action]')) {
+    closeModal();
+    toast('방 정보가 바뀌었습니다. 내용을 다시 확인해 주세요.', 'info');
+  }
+}
+
+function acceptRemote(room) {
+  invalidateRoomControls();
+  clearRoomUndo();
+  const previous = getMe();
+  const next = previous && room.players.find(p => p.id === previous.id);
+  if (!next || !next.alive || next.ready || room.turnPhase !== 'players' ||
+      state.region !== room.region || state.stage !== room.stage || state.turn !== room.turn ||
+      !sameValue(previous.dice,next.dice) || !sameValue(previous.usedDice,next.usedDice)) {
+    selectedDieIdx = null;
+  }
+  state = hydrateRoom(room);
+  rememberRoom(state);
+  render();
+}
+
+function dbError(status) {
+  if (status === 401 || status === 403) return 'Firebase 권한 거부 (콘솔 규칙 확인 필요)';
+  return 'Firebase 응답 오류 (HTTP ' + status + ')';
+}
+
+async function dbRequest(url, options, timeoutMs=6500) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, {...options, signal:controller.signal, cache:'no-store'});
+    const body = response.ok && options.method === 'GET' ? await response.json() : null;
+    return {response, body};
+  } catch (e) {
+    throw new Error('Firebase 연결 실패. 네트워크를 확인해 주세요.');
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchRoomFromFirebase(code, timeoutMs=3500, forWrite=false, config=fbConfig) {
+  if (!config?.databaseURL) return {ok:false, error:'Firebase 설정을 확인해 주세요.'};
+  try {
+    const {response,body} = await dbRequest(fbRoomUrl(code, config), {
+      method:'GET', headers:forWrite ? {'X-Firebase-ETag':'true'} : {}
+    }, timeoutMs);
+    if (!response.ok) return {ok:false, error:dbError(response.status), status:response.status};
+    // A failed read or malformed response must never be mistaken for an empty path.
+    const room = hydrateRoom(body);
+    if (body !== null && (!room?.boss || normalizeRoomCode(room.code) !== code ||
+        !Number.isSafeInteger(room.rev ?? 0) || (room.rev ?? 0) < 0)) {
+      return {ok:false, error:'방 데이터가 올바르지 않아 저장을 중단했습니다.'};
+    }
+    if (room) { room.code = code; room.rev ??= 0; }
+    return {ok:true, data:room, etag:response.headers.get('ETag')};
+  } catch (e) {
+    return {ok:false, error:e.message};
+  }
+}
+
+// RTDB REST transactions. A null return from edit means read-only.
+// Never retry an ambiguous network failure. Only HTTP 412 proves no write occurred.
+async function transactRoom(code, edit, config=fbConfig) {
+  for (let attempt=0; attempt<14; attempt++) {
+    const read = await fetchRoomFromFirebase(code, 6000, true, config);
+    if (!read.ok) throw new Error(read.error);
+    const current = read.data;
+    const draft = edit(current && copyRoom(current), attempt);
+    if (!draft) return {room:current, written:false};
+    if (!read.etag) throw new Error('Firebase 버전 정보를 확인하지 못해 저장하지 않았습니다.');
+    draft.code = code;
+    draft.rev = (current?.rev || 0) + 1;
+    draft.ts = Date.now();
+    const {response} = await dbRequest(fbRoomUrl(code, config), {
+      method:'PUT',
+      headers:{'Content-Type':'application/json', 'If-Match':read.etag},
+      body:JSON.stringify(draft)
     });
+    if (response.ok) return {room:hydrateRoom(draft), written:true};
+    if (response.status !== 412) throw new Error(dbError(response.status));
+    await new Promise(done => setTimeout(done, 20 + Math.random() * (attempt+1) * 35));
+  }
+  throw new Error('동시 입력이 많아 저장하지 못했습니다. 다시 시도해 주세요.');
 }
 
 function stopFbPolling() {
@@ -836,49 +911,36 @@ function stopLobbyPolling() {
 }
 
 async function pollActiveRoomOnce() {
-  if (!fbConfig?.databaseURL || !state || viewMode === 'lobby') return;
-  const code = normalizeRoomCode(state.code);
+  if (!fbConfig?.databaseURL || !state || viewMode === 'lobby' || pendingWrites.length || roomBusy) return;
+  const code = state.code, session = sessionVersion;
   const prevStatus = fbSyncStatus.state;
-  const res = await fetchRoomFromFirebase(code, 3000);
-  if (viewMode === 'lobby' || !state || normalizeRoomCode(state.code) !== code) return;
+  const res = await fetchRoomFromFirebase(code);
+  if (session !== sessionVersion || viewMode === 'lobby' || state?.code !== code || pendingWrites.length || roomBusy) return;
+  syncStatus(res.error);
   if (res.ok && res.data && isRemoteNewer(res.data, state)) {
-    state = res.data;
-    lastSyncTs = state.ts || 0;
-    saveLocal();
-    render();
-    return;
-  }
-  if (fbSyncStatus.state !== prevStatus) render();
+    acceptRemote(res.data);
+  } else if (fbSyncStatus.state !== prevStatus) render();
 }
 
 function startFbPolling() {
   stopFbPolling();
-  if (!fbConfig || !fbConfig.databaseURL || !state) return;
-  pollActiveRoomOnce();
-  fbTimer = setInterval(pollActiveRoomOnce, 1500);
+  if (fbConfig?.databaseURL && state) fbTimer = setInterval(pollActiveRoomOnce, 1500);
 }
 
 async function pollLobbyPreviewOnce() {
-  if (!fbConfig?.databaseURL || viewMode !== 'lobby') return;
+  if (!fbConfig?.databaseURL || viewMode !== 'lobby' || isJoining || roomBusy) return;
   const code = normalizeRoomCode(lobbyCodeDraft);
+  const session = sessionVersion;
+  const res = await fetchRoomFromFirebase(code);
+  if (session !== sessionVersion || viewMode !== 'lobby' || normalizeRoomCode(lobbyCodeDraft) !== code || isJoining || roomBusy) return;
   const prevStatus = fbSyncStatus.state;
-  const res = await fetchRoomFromFirebase(code, 3000);
-  if (viewMode !== 'lobby' || normalizeRoomCode(lobbyCodeDraft) !== code) return;
-  if (res.ok) {
-    const changed = isRemoteNewer(res.data, lobbyPreviewRemote) || (res.data === null && lobbyPreviewRemote !== null && lobbyPreviewCode === code);
+  syncStatus(res.error);
+  const changed = res.ok && (isRemoteNewer(res.data, lobbyPreviewRemote) || (res.data === null && lobbyPreviewRemote !== null));
+  if (res.ok && (changed || lobbyPreviewCode !== code)) {
     lobbyPreviewRemote = res.data;
     lobbyPreviewCode = code;
-    if (changed || fbSyncStatus.state !== prevStatus) {
-      // Avoid stealing focus while typing in lobby input
-      const activeId = document.activeElement?.id;
-      if (activeId !== 'lobbyNick' && activeId !== 'lobbySecretCode' && activeId !== 'lobbyCode') render();
-    }
-    return;
   }
-  if (fbSyncStatus.state !== prevStatus) {
-    const activeId = document.activeElement?.id;
-    if (activeId !== 'lobbyNick' && activeId !== 'lobbySecretCode' && activeId !== 'lobbyCode') render();
-  }
+  if ((changed || fbSyncStatus.state !== prevStatus) && !document.activeElement?.id?.startsWith('lobby')) render();
 }
 
 function startLobbyPolling() {
@@ -888,33 +950,162 @@ function startLobbyPolling() {
   lobbyFbTimer = setInterval(pollLobbyPreviewOnce, 2000);
 }
 
-function leaveToLobby() {
+function clearRoomSession() {
+  sessionVersion++;
+  stopFbPolling();
+  stopLobbyPolling();
+  clearRoomUndo();
+  localBatchReport = localSimReport = null;
+  selectedDieIdx = null;
+  confirmedRoom = null;
+  writeFailure = '';
+  lobbyPreviewRemote = null;
+  lobbyPreviewCode = '';
+  _pendingConfirmCb = null;
+  closeModal();
+}
+
+async function leaveToLobby() {
+  if (roomBusy || isJoining) return;
+  if (pendingWrites.length) {
+    roomBusy = true;
+    document.getElementById('app').inert = true;
+    try { await flushRoomWrites(); } finally {
+      document.getElementById('app').inert = false;
+      roomBusy = false;
+    }
+  }
   if (state?.code) lobbyCodeDraft = normalizeRoomCode(state.code);
-  lobbyJoinErr = '';
-  lobbySecretErr = '';
+  clearRoomSession();
+  state = null;
+  myPlayerId = null;
+  lobbyJoinErr = lobbySecretErr = lobbySecretDraft = '';
+  lobbySelectedClassId = null;
   lobbySecretOpen = false;
-  lobbySecretDraft = '';
-  isJoining = false;
   viewMode = 'lobby';
   saveSessionTab();
-  stopFbPolling();
   startLobbyPolling();
   render();
 }
 
+// RTDB drops null and empty values and can reorder object keys.
+function roomValue(value) {
+  if (value == null) return null;
+  if (typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.length ? value.map(roomValue) : null;
+  const entries = Object.keys(value).sort().map(k => [k,roomValue(value[k])]).filter(([,v]) => v !== null);
+  return entries.length ? Object.fromEntries(entries) : null;
+}
+function sameValue(a,b) {
+  return JSON.stringify(roomValue(a)) === JSON.stringify(roomValue(b));
+}
+
+function applyRoomChange(current, change) {
+  const {before, after, role, pid} = change;
+  const conflict = () => {
+    throw new Error('다른 기기에서 방이 변경됐습니다. 최신 상태에서 다시 시도해 주세요.');
+  };
+  if (!current || !before) conflict();
+  if (current.rev === before.rev && sameValue({...current, ts:before.ts}, before)) return copyRoom(after);
+  // Only reapply an independent player's input in the same, still-open turn.
+  // Settlement, bag transfers, shared skill spending and other cross-player
+  // operations require a fresh decision when their original snapshot is stale.
+  if (role !== 'phone' || current.turnPhase !== 'players' || before.turnPhase !== 'players' ||
+      current.region !== before.region || current.stage !== before.stage || current.turn !== before.turn) conflict();
+  const own = room => room.players.find(p => p.id === pid);
+  const oldPlayer = own(before), changedPlayer = own(after), livePlayer = own(current);
+  if (!oldPlayer || !changedPlayer || !livePlayer || !sameValue(oldPlayer,livePlayer)) conflict();
+  const counters = ['exodProg','shield','reviveProg'];
+  const shared = room => {
+    const snapshot = {...room, players:room.players.filter(p=>p.id!==pid)};
+    for (const key of ['rev','ts',...counters]) delete snapshot[key];
+    return snapshot;
+  };
+  if (!sameValue(shared(before),shared(after))) conflict();
+  for (const key of counters) {
+    const increment = (after[key] || 0) - (before[key] || 0);
+    if (increment < 0 || (increment && current[key] < before[key])) conflict();
+    if (increment) current[key] = (current[key] || 0) + increment;
+  }
+  current.players[current.players.indexOf(livePlayer)] = copyRoom(changedPlayer);
+  return current;
+}
+
+async function drainRoomWrites() {
+  while (pendingWrites.length) {
+    const change = pendingWrites[0];
+    let latest = confirmedRoom;
+    try {
+      const {room} = await transactRoom(change.after.code, current => {
+        if (current) latest = copyRoom(current);
+        return applyRoomChange(current, change);
+      });
+      pendingWrites.shift();
+      writeFailure = '';
+      syncStatus();
+      rememberRoom(room, true);
+      if (!pendingWrites.length) {
+        if (room.rev !== change.after.rev) { clearRoomUndo(); invalidateRoomControls(); }
+        state = copyRoom(room);
+      }
+    } catch (error) {
+      pendingWrites.length = 0;
+      writeFailure = '저장 미확인 · ' + error.message;
+      syncStatus();
+      clearRoomUndo();
+      selectedDieIdx = null;
+      if (latest) { state = copyRoom(latest); rememberRoom(state); }
+      closeModal();
+      toast(writeFailure, 'err');
+      break;
+    }
+  }
+  render();
+}
+
+async function flushRoomWrites() {
+  while (writePump) await writePump;
+}
+
 function commitState() {
-  if (!state) return;
+  if (!state || simulationRunning || roomBusy || viewMode === 'tv' || viewMode === 'lobby') return;
+  const before = pendingWrites.at(-1)?.after || confirmedRoom;
   state.code = normalizeRoomCode(state.code);
   state.rev = (state.rev || 0) + 1;
   state.ts = Date.now();
-  lastSyncTs = state.ts;
-  saveLocal();
-  try { if (bc) bc.postMessage({ type:'state', state }); } catch (e) {}
-  if (fbConfig && fbConfig.databaseURL && viewMode !== 'tv') pushFirebase();
+  recordUndoCommit();
+  if (!fbConfig?.databaseURL) {
+    rememberRoom(state, true);
+  } else {
+    pendingWrites.push({before, after:copyRoom(state), role:viewMode, pid:myPlayerId});
+    if (!writePump) writePump = drainRoomWrites().finally(() => { writePump = null; });
+  }
   render();
 }
 
 // ===================== GAMEPLAY LOGIC =====================
+let simulationRunning = false;
+let localBatchReport = null;
+let localSimReport = null;
+
+function isPlayerPhase() {
+  return state?.boss?.hp > 0 && (state.turnPhase || 'players') === 'players';
+}
+
+function canAct(p) {
+  return isPlayerPhase() && p?.alive && !p.ready;
+}
+
+function canRollParty() {
+  return isPlayerPhase() && state.players.some(p => p.alive) && !state.players.some(p => p.alive &&
+    (p.ready || p.pendingActions.length || p.usedDice.length || p.dice.length));
+}
+
+function hasSelectedDie(p) {
+  return Number.isInteger(selectedDieIdx) && selectedDieIdx >= 0 &&
+    selectedDieIdx < p.dice.length && !p.usedDice.includes(selectedDieIdx);
+}
+
 function rollDiceForPlayer(p, autoRandom=true) {
   let cnt = Math.min(7, 3 + Math.floor((state.region-1)/2));
   if (p.statuses.seal > 0) { cnt = Math.max(2, cnt - 1); p.statuses.seal--; }
@@ -946,19 +1137,42 @@ function rollDiceForPlayer(p, autoRandom=true) {
   }
 }
 
-function rollAllPlayers() {
-  if (!state?.players?.length) { toast('참가 중인 플레이어가 없습니다. 먼저 입장하거나 샘플 인원을 채워주세요.', 'err'); return; }
-  state.players.forEach(p => { if (p.alive) rollDiceForPlayer(p, true); });
+function beginPlayerTurn(newBattle=false) {
+  state.turnPhase = 'players';
+  selectedDieIdx = null;
   state.mission = MISSIONS[(state.turn - 1) % MISSIONS.length];
   state.missionDone = false;
+  function resetCard(card) {
+    card.usedCount = 0;
+    card.socketed = [];
+    if (newBattle) card.onceUsed = false;
+  }
+  state.bag.forEach(resetCard);
+  state.players.forEach(p => {
+    p.classCards.forEach(resetCard);
+    p.inv.forEach(resetCard);
+    if (p.alive) rollDiceForPlayer(p);
+    else {
+      p.ready = false;
+      p.dice = [];
+      p.usedDice = [];
+      p.pendingActions = [];
+    }
+  });
   if (state.relics.includes('rel3')) state.shield += 8;
+}
+
+function rollAllPlayers() {
+  if (!state?.players?.length) { toast('참가 중인 플레이어가 없습니다. 먼저 입장하거나 샘플 인원을 채워주세요.', 'err'); return; }
+  if (!canRollParty()) { toast('이번 턴에 이미 주사위 또는 행동이 입력되었습니다.', 'warn'); return; }
+  state.players.forEach(p => { if (p.alive) rollDiceForPlayer(p); });
   logMsg(`전원 주사위를 굴렸습니다! 돌발 미션: ${state.mission.text}`);
   playSfx('tap');
   commitState();
 }
 
 function addManualDie(val) {
-  const p = getMe(); if (!p || !p.alive) return;
+  const p = getMe(); if (!canAct(p)) return;
   if (p.dice.length >= 7) { toast('최대 7개까지만 입력할 수 있습니다.', 'warn'); return; }
   p.dice.push(val);
   if (val === 1) p.stats.ones++;
@@ -967,13 +1181,15 @@ function addManualDie(val) {
 }
 
 function clearMyDice() {
-  const p = getMe(); if (!p) return;
+  const p = getMe(); if (!canAct(p)) return;
+  if (p.usedDice.length || p.pendingActions.length) { toast('사용한 주사위는 비울 수 없습니다.', 'warn'); return; }
   p.dice = []; p.usedDice = []; selectedDieIdx = null;
   commitState();
 }
 
 function rerollMyDice() {
-  const p = getMe(); if (!p || !p.alive) return;
+  const p = getMe(); if (!canAct(p)) return;
+  if (p.usedDice.length || p.pendingActions.length) { toast('사용한 주사위는 다시 굴릴 수 없습니다.', 'warn'); return; }
   const cnt = p.dice.length || p.diceCount || 3;
   p.dice = Array.from({length: cnt}, () => 1 + Math.floor(Math.random()*6));
   p.usedDice = [];
@@ -1025,7 +1241,7 @@ function evalFormula(f, eye) {
 }
 
 function tryUseCard(cardUid, isClassCard=false) {
-  const p = getMe(); if (!p || !p.alive) return;
+  const p = getMe(); if (!canAct(p)) return;
   if (p.statuses.stun) { toast('마비 상태입니다! 주사위 1개를 반납해 해제하세요.', 'warn'); return; }
   const list = isClassCard ? p.classCards : p.inv;
   const card = list.find(c => c.uid === cardUid);
@@ -1034,7 +1250,7 @@ function tryUseCard(cardUid, isClassCard=false) {
   if (card.oncePerBattle && card.onceUsed) { toast('전투당 1회만 사용 가능합니다.', 'warn'); return; }
   const maxUses = card.uses || 1;
   if (!card.req?.countdown && card.usedCount >= maxUses) { toast('이번 턴 사용 완료!', 'warn'); return; }
-  if (selectedDieIdx === null || p.usedDice.includes(selectedDieIdx)) {
+  if (!hasSelectedDie(p)) {
     toast('먼저 위 트레이에서 사용할 주사위를 선택하세요.', 'warn'); return;
   }
   const val = p.dice[selectedDieIdx];
@@ -1072,7 +1288,9 @@ function tryUseCard(cardUid, isClassCard=false) {
     else if (card.diceMod === 'flip') p.dice[selectedDieIdx] = 7 - val;
     else if (card.diceMod === 'split' && val >= 2) { p.dice[selectedDieIdx] = Math.floor(val/2); p.dice.push(Math.ceil(val/2)); }
     else if (card.diceMod === 'dup' || card.diceMod === 'dupHigh') { if (p.dice.length < 7) p.dice.push(val); }
-    else if (card.diceMod === 'rerollAll') { p.dice = p.dice.map(() => 1 + Math.floor(Math.random()*6)); p.usedDice = []; }
+    else if (card.diceMod === 'rerollAll') {
+      p.dice = p.dice.map((value, i) => p.usedDice.includes(i) ? value : 1 + Math.floor(Math.random()*6));
+    }
     card.usedCount++;
     selectedDieIdx = null;
     playSfx('tap');
@@ -1190,8 +1408,8 @@ function resolveCardEffect(p, card, vals) {
 }
 
 function clearStunWithDie() {
-  const p = getMe(); if (!p || !p.statuses.stun) return;
-  if (selectedDieIdx === null || p.usedDice.includes(selectedDieIdx)) { toast('반납할 주사위를 선택하세요.', 'warn'); return; }
+  const p = getMe(); if (!canAct(p) || !p.statuses.stun) return;
+  if (!hasSelectedDie(p)) { toast('반납할 주사위를 선택하세요.', 'warn'); return; }
   p.usedDice.push(selectedDieIdx);
   p.statuses.stun = false;
   selectedDieIdx = null;
@@ -1200,7 +1418,14 @@ function clearStunWithDie() {
 }
 
 function finishMyTurn() {
-  const p = getMe(); if (!p) return;
+  const p = getMe(); if (!canAct(p)) return;
+  selectedDieIdx = null;
+  completePlayerTurn(p);
+  commitState();
+}
+
+function completePlayerTurn(p, silent=false) {
+  if (!canAct(p)) return;
   // Remaining dice feed Exod Fire & Tank shield
   const unused = p.dice.filter((_, i) => !p.usedDice.includes(i));
   const sumUnused = unused.reduce((a,b)=>a+b, 0);
@@ -1212,13 +1437,13 @@ function finishMyTurn() {
   }
   if (sumUnused > 0) {
     state.exodProg += sumUnused;
-    toast(`잉여 주사위 합 ${sumUnused} → 엑조드 파이어 충전!`, 'info');
+    if (!silent) toast(`잉여 주사위 합 ${sumUnused} → 엑조드 파이어 충전!`, 'info');
   }
   p.ready = true;
-  commitState();
 }
 
 function triggerExodFire() {
+  if (!state?.boss || state.boss.hp <= 0 || state.turnPhase === 'won') return;
   if (state.exodProg < state.exodMax) { toast('아직 엑조드 파이어가 충전되지 않았습니다.', 'warn'); return; }
   state.exodProg -= state.exodMax;
   const dmg = Math.round((state.relics.includes('rel7') ? 55 : 30) * (getPartyN() / 9));
@@ -1226,13 +1451,14 @@ function triggerExodFire() {
   logMsg(`🔥 공용 카드 [엑조드 파이어] 발동! 보스에게 ${dmg} 피해!`);
   spawnPop(`-${dmg} 🔥`, '#fb923c');
   playSfx('break');
-  commitState();
+  if (state.boss.hp <= 0) handleVictory();
+  else commitState();
 }
 
 function donateDieToRevive() {
-  const p = getMe(); if (!p || !p.alive) return;
+  const p = getMe(); if (!canAct(p)) return;
   if ((state.reviveLeft ?? 2) <= 0) { toast('이번 전투 공동 부활 횟수를 모두 사용했습니다.', 'warn'); return; }
-  if (selectedDieIdx === null || p.usedDice.includes(selectedDieIdx)) { toast('투입할 주사위를 먼저 선택하세요.', 'warn'); return; }
+  if (!hasSelectedDie(p)) { toast('투입할 주사위를 먼저 선택하세요.', 'warn'); return; }
   const val = p.dice[selectedDieIdx];
   p.usedDice.push(selectedDieIdx);
   selectedDieIdx = null;
@@ -1311,11 +1537,13 @@ function applyBossDamage(amount) {
 }
 
 function shakeHost() {
+  if (simulationRunning) return;
   const el = document.getElementById('bossCard');
   if (el) { el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); }
 }
 
 function spawnPop(text, color='#fbbf24') {
+  if (simulationRunning) return;
   const el = document.getElementById('bossCard');
   if (!el) return;
   const d = document.createElement('div');
@@ -1326,8 +1554,11 @@ function spawnPop(text, color='#fbbf24') {
   setTimeout(()=>d.remove(), 1100);
 }
 
-function resolvePartyTurn() {
+function resolvePartyTurn(autoBoss=false) {
   if (!state?.players?.length) { toast('참가 중인 플레이어가 없어 정산할 수 없습니다.', 'err'); return; }
+  if (!isPlayerPhase()) return;
+  state.turnPhase = 'boss';
+  selectedDieIdx = null;
   let totalDmg = 0, totalHeal = 0, totalShield = 0, totalBrk = 0, totalCoin = 0;
   let sixes = 0, lows = 0, activePlayers = 0;
   const eyeCounts = {1:0,2:0,3:0,4:0,5:0,6:0};
@@ -1348,8 +1579,6 @@ function resolvePartyTurn() {
       (act.vals || []).forEach(v => { eyeCounts[v]++; if (v===6) sixes++; if (v<=2) lows++; });
     });
     p.pendingActions = [];
-    p.classCards.forEach(c => { c.usedCount = 0; c.socketed = []; });
-    p.inv.forEach(c => { c.usedCount = 0; c.socketed = []; });
   });
 
   // Commander synergy
@@ -1400,11 +1629,13 @@ function resolvePartyTurn() {
   logMsg(`일괄 정산 완료: 총 피해 ${totalDmg} · 회복 ${totalHeal} · 보호막 +${totalShield} · 게이지 +${totalBrk}`);
 
   if (state.boss.hp <= 0) handleVictory();
+  else if (autoBoss && state.players.some(p => p.alive)) runBossTurn();
   else commitState();
 }
 
 function runBossTurn() {
   if (!state?.players?.length) { toast('참가 중인 플레이어가 없어 보스 턴을 진행할 수 없습니다.', 'err'); return; }
+  if (state.turnPhase !== 'boss') return;
   if (state.boss.hp <= 0) { handleVictory(); return; }
   // DoT on boss (capped)
   const dotDmg = Math.min(state.boss.dotCap, state.boss.statuses.poison*4 + state.boss.statuses.bleed*3);
@@ -1476,11 +1707,15 @@ function runBossTurn() {
   }
   if (state.relics.includes('rel9')) state.players.forEach(p => { if (p.alive) p.hp = Math.min(p.maxHp, p.hp + 5); });
   state.turn++;
-  state.players.forEach(p => { if (p.alive) rollDiceForPlayer(p, true); });
+  beginPlayerTurn();
   commitState();
 }
 
 function handleVictory() {
+  if (!state?.boss || state.boss.hp > 0 || state.turnPhase === 'won') return;
+  state.turnPhase = 'won';
+  selectedDieIdx = null;
+  state.players.forEach(p => { p.pendingActions = []; });
   playSfx('win');
   const rewardCoin = state.boss.isBoss ? (65 + state.region * 25) : (30 + state.region * 10);
   state.coins += rewardCoin;
@@ -1517,18 +1752,19 @@ function handleVictory() {
 }
 
 function advanceStage() {
+  if (state.stage >= 5 && state.region >= 7) { toast('🎉 7지역 최종 레이드 완전 클리어! 축하합니다!', 'ok'); return; }
+  localBatchReport = null;
   state.regionMvp = null;
   state.relicChoices = null;
   state.shop = null;
   state.event = null;
-  state.simReport = null;
+  localSimReport = null;
   state.battleStats = { totalDmgDealt:0, totalDmgTaken:0, phasesTriggered:0 };
   state.shopUnlocked = false;
   state.reviveProg = 0;
   state.reviveLeft = 2;
   state.turn = 1;
   if (state.stage >= 5) {
-    if (state.region >= 7) { toast('🎉 7지역 최종 레이드 완전 클리어! 축하합니다!', 'ok'); return; }
     state.region++;
     state.stage = 1;
     state.players.forEach(p => { p.maxHp = Math.min(200, p.maxHp + 20); p.alive = true; p.hp = p.maxHp; });
@@ -1538,8 +1774,9 @@ function advanceStage() {
   }
   const t = state.tuning || { hpMult:1, atkMult:1 };
   state.boss = getBossForStage(state.region, state.stage, Math.max(1, state.players.length), state.nextBossHpMult * t.hpMult, t.atkMult);
+  state.boss.stageHpMult = state.nextBossHpMult;
   state.nextBossHpMult = 1;
-  state.players.forEach(p => { if (p.alive) rollDiceForPlayer(p, true); });
+  beginPlayerTurn(true);
   commitState();
 }
 
@@ -1597,10 +1834,13 @@ function openShopModal() {
 
 function getMe() {
   if (!state || !state.players.length) return null;
-  return state.players.find(p => p.id === myPlayerId) || state.players[0];
+  const current = myPlayerId && state.players.find(p => p.id === myPlayerId);
+  // GM bag actions need a target even if the GM entered before the players.
+  return current || (viewMode === 'split' || viewMode === 'gm' ? state.players[0] : null);
 }
 
 function triggerLimitBreak() {
+  if (!state?.boss || state.boss.hp <= 0 || state.turnPhase === 'won') return;
   if ((state.limitGauge || 0) < 100) { toast('아직 공용 합동기가 충전되지 않았습니다.', 'warn'); return; }
   state.limitGauge = 0;
   const dmg = Math.round((90 + state.region * 25) * (getPartyN() / 9));
@@ -1616,7 +1856,7 @@ function triggerLimitBreak() {
 }
 
 function autoPlaySinglePlayer(p) {
-  if (!p || !p.alive || p.ready) return;
+  if (!canAct(p)) return;
   if (!p.dice || p.dice.length === 0) rollDiceForPlayer(p, true);
   if (p.statuses.stun) {
     const idx = p.dice.findIndex((_, i) => !p.usedDice.includes(i));
@@ -1663,15 +1903,11 @@ function autoPlaySinglePlayer(p) {
       if (r.countdown) break;
     }
   }
-  const unused = p.dice.filter((_, i) => !p.usedDice.includes(i));
-  const sumUnused = unused.reduce((a, b) => a + b, 0);
-  if (p.classId === 'tank' && unused.length > 0) state.shield += unused.length * 3;
-  if (p.classId === 'chrono' && unused.length > 0) p.savedDice = [...unused].sort((a,b)=>b-a).slice(0, 2);
-  if (sumUnused > 0) state.exodProg += sumUnused;
-  p.ready = true;
+  completePlayerTurn(p, true);
 }
 
 function autoPlayAllPlayers(silent=false) {
+  if (!isPlayerPhase()) return;
   state.players.forEach(p => autoPlaySinglePlayer(p));
   if (!silent) {
     toast('전원 자동 입력 및 스마트 슬롯팅 완료!', 'ok');
@@ -1681,6 +1917,8 @@ function autoPlayAllPlayers(silent=false) {
 
 function autoPlayOneTurn(silent=false) {
   if (!state.boss || state.boss.hp <= 0) { if (!silent) toast('이미 전투가 종료되었습니다.', 'info'); return; }
+  if (state.turnPhase === 'boss') { runBossTurn(); return; }
+  if (!isPlayerPhase() || !state.players.length) return;
   autoPlayAllPlayers(true);
   if (state.exodProg >= state.exodMax) {
     state.exodProg -= state.exodMax;
@@ -1688,49 +1926,68 @@ function autoPlayOneTurn(silent=false) {
     applyBossDamage(dmg);
     state.battleStats.totalDmgDealt += dmg;
     logMsg(`🔥 [자동] 엑조드 파이어 발동! -${dmg}`);
+    if (state.boss.hp <= 0) { handleVictory(); return; }
   }
-  resolvePartyTurn();
-  if (state.boss.hp > 0 && state.players.some(p => p.alive)) {
-    runBossTurn();
+  // The automatic player and boss phases are one shared-room update.
+  resolvePartyTurn(true);
+}
+
+// Simulators may run the normal combat code, but only against a detached room.
+function runLocalSimulation(work) {
+  const liveRoom = state;
+  const savedMuted = audioMuted;
+  const savedDie = selectedDieIdx;
+  simulationRunning = true;
+  audioMuted = true;
+  try {
+    state = JSON.parse(JSON.stringify(liveRoom));
+    return work();
+  } finally {
+    state = liveRoom;
+    audioMuted = savedMuted;
+    selectedDieIdx = savedDie;
+    simulationRunning = false;
   }
-  if (!silent) render();
+}
+
+function simulateFight() {
+  let turns = 0;
+  while (state.boss.hp > 0 && state.players.some(p => p.alive) && turns < 25) {
+    autoPlayOneTurn(true);
+    turns++;
+  }
+  return {
+    result: state.boss.hp <= 0 ? '승리' : state.players.some(p => p.alive) ? '턴 제한' : '전멸',
+    turns,
+    avgDpr: Math.round(state.battleStats.totalDmgDealt / Math.max(1, turns)),
+    totalDmgTaken: state.battleStats.totalDmgTaken,
+    deadCnt: state.players.filter(p => !p.alive).length,
+    phases: state.battleStats.phasesTriggered,
+    stageLabel: `${state.region}-${state.stage} ${state.boss.name}`
+  };
 }
 
 function autoSimToEnd() {
   if (!state.boss || state.boss.hp <= 0) { toast('다음 스테이지로 이동 후 실행하세요.', 'warn'); return; }
-  state.battleStats = { totalDmgDealt:0, totalDmgTaken:0, phasesTriggered:0 };
-  const startTurn = state.turn;
-  let guard = 0;
-  while (state.boss.hp > 0 && state.players.some(p => p.alive) && guard < 25) {
-    autoPlayOneTurn(true);
-    guard++;
-  }
-  const turnsUsed = Math.max(1, guard);
-  const deadCnt = state.players.filter(p => !p.alive).length;
-  const avgDpr = Math.round(state.battleStats.totalDmgDealt / turnsUsed);
-  state.simReport = {
-    result: state.boss.hp <= 0 ? '승리' : '전멸',
-    turns: turnsUsed,
-    avgDpr,
-    totalDmgTaken: state.battleStats.totalDmgTaken,
-    deadCnt,
-    phases: state.battleStats.phasesTriggered,
-    stageLabel: `${state.region}-${state.stage} ${state.boss.name}`
-  };
-  toast(`자동 시뮬레이션 완료: ${turnsUsed}턴 ${state.simReport.result} (평균 DPR ${avgDpr})`, 'ok');
-  commitState();
+  if (!state.players.length) { toast('참가 중인 플레이어가 없습니다.', 'warn'); return; }
+  localSimReport = runLocalSimulation(() => {
+    state.battleStats = { totalDmgDealt:0, totalDmgTaken:0, phasesTriggered:0 };
+    return simulateFight();
+  });
+  toast(`자동 시뮬레이션 완료: ${localSimReport.turns}턴 ${localSimReport.result} (평균 DPR ${localSimReport.avgDpr})`, 'ok');
+  render();
 }
 
 function setTuning(key, val) {
   state.tuning = state.tuning || { hpMult:1, atkMult:1 };
   state.tuning[key] = parseFloat(val);
-  state.boss = getBossForStage(state.region, state.stage, Math.max(1, state.players.length), state.nextBossHpMult * state.tuning.hpMult, state.tuning.atkMult);
+  syncPartyScaling();
   commitState();
 }
 
 function resetTuning() {
   state.tuning = { hpMult:1, atkMult:1 };
-  state.boss = getBossForStage(state.region, state.stage, Math.max(1, state.players.length), state.nextBossHpMult, 1);
+  syncPartyScaling();
   toast('보스 HP·공격력 배율을 1.0×로 초기화했습니다.', 'info');
   commitState();
 }
@@ -1745,7 +2002,6 @@ function applyPreset(tier) {
     state.players.forEach(p => {
       p.maxHp = 100; p.hp = 100; p.alive = true; p.statuses = { frozen:false, burn:false, seal:0, fury:0, evade:0, poison:0, bleed:0, stun:false };
       p.inv = []; // 직업 전용 카드만 장착(0/6칸 출발)
-      p.diceCount = 3; rollDiceForPlayer(p, true);
     });
     toast('프리셋 적용: 1지역 초반 (주사위 3개 · 기본 ★)', 'ok');
   } else if (tier === 'mid') {
@@ -1754,7 +2010,6 @@ function applyPreset(tier) {
     state.players.forEach(p => {
       p.maxHp = 160; p.hp = 160; p.alive = true; p.statuses = { frozen:false, burn:false, seal:0, fury:0, evade:0, poison:0, bleed:0, stun:false };
       p.inv = [cloneCard('c05', true), cloneCard('c17'), cloneCard('c38', true), cloneCard('c47')];
-      p.diceCount = 5; rollDiceForPlayer(p, true);
     });
     toast('프리셋 적용: 4지역 중반 보스 (주사위 5개 · ★★+[E])', 'ok');
   } else {
@@ -1763,48 +2018,42 @@ function applyPreset(tier) {
     state.players.forEach(p => {
       p.maxHp = 200; p.hp = 200; p.alive = true; p.statuses = { frozen:false, burn:false, seal:0, fury:0, evade:0, poison:0, bleed:0, stun:false };
       p.inv = [cloneCard('c11', true), cloneCard('c31', true), cloneCard('c53', true)];
-      p.diceCount = 7; rollDiceForPlayer(p, true);
     });
     toast('프리셋 적용: 7지역 최종 보스 (주사위 7개 · ★★★+[E]+유물)', 'ok');
   }
   state.exodMax = getExodMax(state.players.length);
   state.reviveMax = getReviveMax(state.players.length);
   state.boss = getBossForStage(state.region, state.stage, state.players.length, state.tuning.hpMult, state.tuning.atkMult);
-  state.simReport = null; state.batchReport = null; state.regionMvp = null; state.relicChoices = null;
+  localSimReport = null; localBatchReport = null; state.regionMvp = null; state.relicChoices = null;
   state.battleStats = { totalDmgDealt:0, totalDmgTaken:0, phasesTriggered:0 };
+  state.reviveProg = 0;
+  state.reviveLeft = 2;
+  beginPlayerTurn(true);
   commitState();
 }
 
 function runBatchSim(runs=10) {
-  const backup = JSON.stringify(state);
-  const savedMuted = audioMuted;
-  audioMuted = true;
+  if (!state.players.length) { toast('참가 중인 플레이어가 없습니다.', 'warn'); return; }
   let wins = 0, totalTurns = 0, minTurns = 999, maxTurns = 0, sumDpr = 0, sumDead = 0, phaseHits = 0;
-
   for (let r = 0; r < runs; r++) {
-    state = JSON.parse(backup);
-    const t = state.tuning || { hpMult:1, atkMult:1 };
-    state.boss = getBossForStage(state.region, state.stage, Math.max(1, state.players.length), state.nextBossHpMult * t.hpMult, t.atkMult);
-    state.battleStats = { totalDmgDealt:0, totalDmgTaken:0, phasesTriggered:0 };
-    state.players.forEach(p => { p.alive = true; p.hp = p.maxHp; p.ready = false; rollDiceForPlayer(p, true); });
-    let turns = 0;
-    while (state.boss.hp > 0 && state.players.some(p => p.alive) && turns < 25) {
-      autoPlayOneTurn(true);
-      turns++;
-    }
-    const won = state.boss.hp <= 0;
-    if (won) wins++;
-    totalTurns += turns;
-    if (turns < minTurns) minTurns = turns;
-    if (turns > maxTurns) maxTurns = turns;
-    sumDpr += (state.battleStats.totalDmgDealt / Math.max(1, turns));
-    sumDead += state.players.filter(p => !p.alive).length;
-    if (state.battleStats.phasesTriggered > 0) phaseHits++;
+    const fight = runLocalSimulation(() => {
+      const t = state.tuning || { hpMult:1, atkMult:1 };
+      state.boss = getBossForStage(state.region, state.stage, state.players.length, (state.boss.stageHpMult || 1) * t.hpMult, t.atkMult);
+      state.battleStats = { totalDmgDealt:0, totalDmgTaken:0, phasesTriggered:0 };
+      state.turn = 1;
+      state.players.forEach(p => { p.alive = true; p.hp = p.maxHp; });
+      beginPlayerTurn(true);
+      return simulateFight();
+    });
+    if (fight.result === '승리') wins++;
+    totalTurns += fight.turns;
+    minTurns = Math.min(minTurns, fight.turns);
+    maxTurns = Math.max(maxTurns, fight.turns);
+    sumDpr += fight.avgDpr;
+    sumDead += fight.deadCnt;
+    if (fight.phases > 0) phaseHits++;
   }
-
-  state = JSON.parse(backup);
-  audioMuted = savedMuted;
-  state.batchReport = {
+  localBatchReport = {
     runs,
     stageLabel: `${state.region}-${state.stage} ${state.boss.name}`,
     winRate: Math.round((wins / runs) * 100),
@@ -1815,8 +2064,8 @@ function runBatchSim(runs=10) {
     avgDead: (sumDead / runs).toFixed(1),
     phaseRate: Math.round((phaseHits / runs) * 100)
   };
-  toast(`${runs}판 시뮬레이션 완료: 승률 ${state.batchReport.winRate}% · 평균 ${state.batchReport.avgTurns}턴`, 'ok');
-  commitState();
+  toast(`${runs}판 시뮬레이션 완료: 승률 ${localBatchReport.winRate}% · 평균 ${localBatchReport.avgTurns}턴`, 'ok');
+  render();
 }
 
 // ===================== RENDERING =====================
@@ -1847,7 +2096,7 @@ function getLobbyPreviewRoom(code) {
   const c = normalizeRoomCode(code);
   if (lobbyPreviewRemote && normalizeRoomCode(lobbyPreviewRemote.code) === c) return lobbyPreviewRemote;
   if (state && normalizeRoomCode(state.code) === c) return state;
-  return loadLocal(c);
+  return fbConfig?.databaseURL ? null : loadLocal(c);
 }
 
 function onLobbyFieldChange() {
@@ -1857,6 +2106,7 @@ function onLobbyFieldChange() {
   lobbyNickDraft = document.getElementById('lobbyNick')?.value || '';
   lobbyJoinErr = '';
   if (codeChanged) {
+    sessionVersion++;
     lobbyPreviewRemote = null;
     lobbyPreviewCode = '';
     lobbySelectedClassId = null;
@@ -1869,7 +2119,7 @@ function selectLobbyClass(classId) {
   const code = (lobbyCodeDraft || document.getElementById('lobbyCode')?.value || 'DICE-4821').trim().toUpperCase();
   const room = getLobbyPreviewRoom(code);
   const taken = room?.players?.find(p => p.classId === classId);
-  if (taken && taken.name !== lobbyNickDraft.trim()) {
+  if (taken && taken.name.trim().toLowerCase() !== lobbyNickDraft.trim().toLowerCase()) {
     lobbyJoinErr = `이미 ${taken.name}님이 선택한 직업입니다. 다른 직업을 골라주세요!`;
     render();
     return;
@@ -1970,6 +2220,7 @@ function renderLobby() {
           ${lobbySecretOpen ? '특수 코드 닫기' : '특수 코드 입력'}
         </button>
         <span class="text-slate-600">·</span>
+        <button class="text-[11px] text-slate-400 hover:text-white" onclick="openFbModal()">DB 설정</button>
         <button class="text-[11px] text-slate-500 hover:text-amber-300 transition" onclick="requestLocalDeviceReset()" title="내 브라우저 캐시만 비우고 최신 방 정보 다시 불러오기">↻ 기기 초기화</button>
       </div>
       ${lobbySecretOpen ? `
@@ -2180,9 +2431,9 @@ function renderGmView(embedded=false) {
     <!-- Core Turn Action Buttons (One-handed friendly) -->
     <div class="panel p-3 space-y-2">
       <div class="grid grid-cols-2 gap-2">
-        <button class="btn btn-primary justify-center py-2.5 text-xs font-bold" onclick="rollAllPlayers()">🎲 전원 주사위</button>
-        <button class="btn btn-amber justify-center py-2.5 text-xs font-bold" onclick="requestResolvePartyTurn()">⚔ 일괄 정산 (${doneCnt}/${aliveCnt})</button>
-        <button class="btn btn-red justify-center py-2.5 text-xs font-bold" onclick="requestRunBossTurn()">🐉 보스 턴 실행</button>
+        <button class="btn btn-primary justify-center py-2.5 text-xs font-bold" ${canRollParty()?'':'disabled'} onclick="rollAllPlayers()">🎲 전원 주사위</button>
+        <button class="btn btn-amber justify-center py-2.5 text-xs font-bold" ${isPlayerPhase()?'':'disabled'} onclick="requestResolvePartyTurn()">⚔ 일괄 정산 (${doneCnt}/${aliveCnt})</button>
+        <button class="btn btn-red justify-center py-2.5 text-xs font-bold" ${state.turnPhase==='boss'?'':'disabled'} onclick="requestRunBossTurn()">🐉 보스 턴 실행</button>
         <button class="btn btn-green justify-center py-2.5 text-xs font-bold" onclick="requestAdvanceStage()">⏭ 다음 스테이지</button>
       </div>
       <div class="grid grid-cols-2 gap-2">
@@ -2284,7 +2535,7 @@ function renderGmView(embedded=false) {
         <div class="flex flex-wrap gap-1.5">
           <button class="btn text-[11px] py-1 px-2" onclick="autoPlayAllPlayers()">전원 자동 입력</button>
           <button class="btn btn-primary text-[11px] py-1 px-2" onclick="autoPlayOneTurn()">자동 1턴</button>
-          <button class="btn btn-amber text-[11px] py-1 px-2" onclick="autoSimToEnd()">끝까지 자동</button>
+          <button class="btn btn-amber text-[11px] py-1 px-2" onclick="autoSimToEnd()">끝까지 시뮬</button>
         </div>
         <div class="flex flex-wrap gap-1.5">
           <button class="btn text-[11px] py-1 px-2" onclick="runBatchSim(10)">📊 10판 시뮬</button>
@@ -2292,15 +2543,15 @@ function renderGmView(embedded=false) {
           <button class="btn text-[11px] py-1 px-2 opacity-80" onclick="state.shopUnlocked=true;openShopModal()">테스트 강제 열기</button>
           <button class="btn btn-red text-[11px] py-1 px-2" onclick="requestResetRoom()">🚨 방 전체 초기화</button>
         </div>
-        ${state.batchReport ? `
+        ${localBatchReport ? `
         <div class="panel-2 p-2.5 text-[11px] tnum space-y-1">
-          <div class="flex justify-between font-bold text-amber-300"><span>${state.batchReport.runs}판 (${state.batchReport.stageLabel})</span><span>승률 ${state.batchReport.winRate}%</span></div>
-          <div>평균 ${state.batchReport.avgTurns}턴 (${state.batchReport.minTurns}~${state.batchReport.maxTurns}) · DPR ${state.batchReport.avgDpr} · 사망 ${state.batchReport.avgDead}명 · 페이즈 ${state.batchReport.phaseRate}%</div>
+          <div class="flex justify-between font-bold text-amber-300"><span>${localBatchReport.runs}판 (${localBatchReport.stageLabel})</span><span>승률 ${localBatchReport.winRate}%</span></div>
+          <div>평균 ${localBatchReport.avgTurns}턴 (${localBatchReport.minTurns}~${localBatchReport.maxTurns}) · DPR ${localBatchReport.avgDpr} · 사망 ${localBatchReport.avgDead}명 · 페이즈 ${localBatchReport.phaseRate}%</div>
         </div>` : ''}
-        ${state.simReport ? `
+        ${localSimReport ? `
         <div class="panel-2 p-2.5 text-[11px] tnum space-y-1">
-          <div class="flex justify-between font-bold text-sky-300"><span>${state.simReport.stageLabel}</span><span>${state.simReport.result}</span></div>
-          <div>${state.simReport.turns}턴 · DPR ${state.simReport.avgDpr} · 피해 ${state.simReport.totalDmgTaken} · 사망 ${state.simReport.deadCnt}명 · 페이즈 ${state.simReport.phases}회</div>
+          <div class="flex justify-between font-bold text-sky-300"><span>${localSimReport.stageLabel}</span><span>${localSimReport.result}</span></div>
+          <div>${localSimReport.turns}턴 · DPR ${localSimReport.avgDpr} · 피해 ${localSimReport.totalDmgTaken} · 사망 ${localSimReport.deadCnt}명 · 페이즈 ${localSimReport.phases}회</div>
         </div>` : ''}
       </div>` : ''}
     </div>
@@ -2329,6 +2580,7 @@ function renderGmView(embedded=false) {
       </div>
     </div>
 
+    <div role="status">${fbStatusBadgeHtml()}</div>
     <!-- Compact GM Log -->
     <div class="panel p-2.5 max-h-32 overflow-y-auto text-[11px] space-y-1 text-slate-300">
       ${state.log.slice(0, 8).map(l => `<div class="border-b border-white/5 pb-1 last:border-0">${l}</div>`).join('')}
@@ -2338,7 +2590,11 @@ function renderGmView(embedded=false) {
 
 function renderPhoneView(embedded=false) {
   const p = getMe();
-  if (!p) return `<div class="p-6 text-center space-y-3"><div class="text-sm text-slate-300">참가 중인 캐릭터가 없습니다.</div><div class="text-xs text-slate-500">로비에서 직업을 선택해 입장하거나, 통합 테스트의 샘플 버튼으로 채워주세요.</div>${embedded?'':`<button class="btn btn-primary text-xs mx-auto" onclick="leaveToLobby()">로비로 돌아가기</button>`}</div>`;
+  if (!p) return `<div class="p-6 text-center space-y-3">
+    ${embedded ? '통합 테스트의 샘플 버튼으로 참가자를 추가해 주세요.' : `
+      <div class="text-sm text-slate-300">이 방에서 내 캐릭터를 찾을 수 없습니다. 로비에서 다시 입장해 주세요.</div>
+      <button class="btn btn-primary text-xs mx-auto" onclick="leaveToLobby()">로비로 돌아가기</button>`}
+  </div>`;
   const cls = CLASSES.find(c=>c.id===p.classId);
   const usedSlots = p.inv.reduce((s,c)=>s+getCardSlots(c), 0);
 
@@ -2346,12 +2602,14 @@ function renderPhoneView(embedded=false) {
   <div class="${embedded?'':'max-w-md mx-auto p-3 pb-10'} space-y-3">
     ${embedded ? '' : renderTopBar()}
 
+    <div role="status">${fbStatusBadgeHtml()}</div>
     <!-- Player Switcher & Header -->
     <div class="panel p-3.5 space-y-2">
       <div class="flex items-center justify-between gap-2">
-        <select onchange="myPlayerId=this.value;selectedDieIdx=null;render()" class="bg-slate-900 border border-white/15 rounded-lg px-2.5 py-1.5 text-sm font-bold flex-1">
-          ${state.players.map(pl => `<option value="${pl.id}" ${pl.id===p.id?'selected':''}>${pl.name} (${CLASSES.find(c=>c.id===pl.classId)?.name})</option>`).join('')}
-        </select>
+        ${viewMode === 'split' ? `
+          <select onchange="myPlayerId=this.value;selectedDieIdx=null;render()" class="bg-slate-900 border border-white/15 rounded-lg px-2.5 py-1.5 text-sm font-bold flex-1">
+            ${state.players.map(pl => `<option value="${pl.id}" ${pl.id===p.id?'selected':''}>${pl.name} (${CLASSES.find(c=>c.id===pl.classId)?.name})</option>`).join('')}
+          </select>` : `<div class="text-sm font-bold truncate">${p.name} (${cls?.name})</div>`}
         <div class="text-right tnum">
           <div class="text-sm font-extrabold text-emerald-400">${p.hp} / ${p.maxHp} HP</div>
           <div class="text-[11px] text-slate-400">인벤 ${usedSlots}/6칸</div>
@@ -2415,7 +2673,7 @@ function renderPhoneView(embedded=false) {
       </div>
     </div>
 
-    <button class="btn ${p.ready?'btn-green':'btn-primary'} w-full justify-center py-3 text-sm" onclick="finishMyTurn()">
+    <button class="btn ${p.ready?'btn-green':'btn-primary'} w-full justify-center py-3 text-sm" ${canAct(p)?'':'disabled'} onclick="finishMyTurn()">
       ${p.ready ? '✅ 턴 완료됨 (대기 중)' : `턴 완료 (대기 행동 ${p.pendingActions.length}건)`}
     </button>
   </div>`;
@@ -2462,34 +2720,71 @@ function renderCardTile(c, isClass) {
 
 // ===================== HOST SAFEGUARDS & LIVE GM TOOLS =====================
 let undoStack = [];
+let pendingUndo = null;
 let _pendingConfirmCb = null;
 let gmPanelOpen = false;
 let simPanelOpen = false;
 
+function clearRoomUndo() {
+  undoStack.length = 0;
+  pendingUndo = null;
+}
+
+function matchesUndoHead(item) {
+  return state && item.code === state.code && item.afterRev === state.rev;
+}
+
 function pushUndo(label) {
   if (!state) return;
-  try {
-    undoStack.push({ label, snap: JSON.stringify(state) });
-    if (undoStack.length > 5) undoStack.shift();
-  } catch (e) {}
+  if (undoStack.length && !matchesUndoHead(undoStack[undoStack.length - 1])) clearRoomUndo();
+  const entry = { label, code: state.code, beforeRev: state.rev || 0, snap: JSON.stringify(state) };
+  pendingUndo = entry;
+  // An action may return early without calling commitState.
+  queueMicrotask(() => { if (pendingUndo === entry) pendingUndo = null; });
+}
+
+function recordUndoCommit() {
+  const entry = pendingUndo;
+  pendingUndo = null;
+  // An unrelated change must never be erased by restoring an older snapshot.
+  if (!entry || entry.code !== state.code || entry.beforeRev + 1 !== state.rev) {
+    clearRoomUndo();
+    return;
+  }
+  if (entry.restoring) {
+    const previous = undoStack[undoStack.length - 1];
+    if (previous) previous.afterRev = state.rev;
+    return;
+  }
+  entry.afterRev = state.rev;
+  undoStack.push(entry);
+  if (undoStack.length > 5) undoStack.shift();
 }
 
 function undoLastAction() {
   if (!undoStack.length) { toast('되돌릴 직전 작업이 없습니다.', 'info'); return; }
-  const item = undoStack.pop();
-  try {
-    state = JSON.parse(item.snap);
-    toast(`↩ 되돌리기 완료: ${item.label}`, 'ok');
-    commitState();
-  } catch (e) {
-    toast('되돌리기 복원에 실패했습니다.', 'err');
+  const item = undoStack[undoStack.length - 1];
+  if (!matchesUndoHead(item)) {
+    clearRoomUndo();
+    toast('방 상태가 변경되어 이전 작업을 되돌릴 수 없습니다.', 'warn');
+    render();
+    return;
   }
+  const restored = hydrateRoom(JSON.parse(item.snap));
+  // Undo is a new write, so it must advance the current revision.
+  restored.rev = state.rev;
+  undoStack.pop();
+  pendingUndo = { code: state.code, beforeRev: state.rev, restoring: true };
+  state = restored;
+  selectedDieIdx = null;
+  commitState();
+  toast(`↩ 되돌리기 완료: ${item.label}`, 'ok');
 }
 
 function openConfirmModal(title, message, confirmLabel, onConfirm) {
   _pendingConfirmCb = onConfirm;
   document.getElementById('modalRoot').innerHTML = `
-  <div class="modal-bg" onclick="if(event.target===this)closeModal()">
+  <div data-room-action class="modal-bg" onclick="if(event.target===this)closeModal()">
     <div class="modal-box max-w-md space-y-4 border border-amber-400/40">
       <div class="flex items-center justify-between">
         <h3 class="text-base font-extrabold text-amber-300">⚠️ ${title}</h3>
@@ -2513,6 +2808,7 @@ function runConfirmedAction() {
 
 function requestResolvePartyTurn() {
   if (!state || !state.players.length) { toast('참가 중인 플레이어가 없어 일괄 정산을 실행할 수 없습니다.', 'err'); return; }
+  if (!isPlayerPhase()) return;
   const unready = state.players.filter(p => p.alive && !p.ready).map(p => p.name);
   const unused = state.players.filter(p => p.alive && p.ready && p.dice.some((_, i) => !p.usedDice.includes(i))).map(p => p.name);
   if (unready.length || unused.length) {
@@ -2520,7 +2816,9 @@ function requestResolvePartyTurn() {
     if (unready.length) lines.push(`미완료 플레이어: ${unready.join(', ')}`);
     if (unused.length) lines.push(`남은 주사위 보유: ${unused.join(', ')}`);
     lines.push('\n그래도 이번 턴을 일괄 정산할까요?');
+    const { code, region, stage, turn } = state;
     openConfirmModal('미입력 · 미완료 확인', lines.join('\n'), '그래도 정산', () => {
+      if (!isPlayerPhase() || code !== state.code || region !== state.region || stage !== state.stage || turn !== state.turn) return;
       pushUndo('일괄 정산');
       resolvePartyTurn();
     });
@@ -2532,17 +2830,27 @@ function requestResolvePartyTurn() {
 
 function requestRunBossTurn() {
   if (!state || !state.players.length) { toast('참가 중인 플레이어가 없어 보스 턴을 실행할 수 없습니다.', 'err'); return; }
+  if (state.turnPhase !== 'boss') { toast('먼저 일괄 정산을 진행하세요.', 'warn'); return; }
   pushUndo('보스 턴 실행');
   runBossTurn();
 }
 
 function requestAdvanceStage() {
+  if (state.stage >= 5 && state.region >= 7) {
+    toast(state.boss.hp <= 0 ? '🎉 7지역 최종 레이드 완전 클리어! 축하합니다!' : '마지막 스테이지입니다.', 'info');
+    return;
+  }
   if (state.boss && state.boss.hp > 0) {
+    const { code, region, stage } = state;
     openConfirmModal(
       '강제 스테이지 이동 확인',
       `현재 보스(${state.boss.name}) HP가 ${state.boss.hp}/${state.boss.maxHp} 남아 있습니다.\n정말 다음 스테이지로 강제 이동할까요?`,
       '강제 이동',
-      () => { pushUndo('강제 스테이지 이동'); advanceStage(); }
+      () => {
+        if (!state || code !== state.code || region !== state.region || stage !== state.stage) return;
+        pushUndo('강제 스테이지 이동');
+        advanceStage();
+      }
     );
     return;
   }
@@ -2580,102 +2888,91 @@ function requestLocalDeviceReset(resetFbUrl=false) {
   );
 }
 
-async function performLocalDeviceReset(resetFbUrl=false) {
-  const keepCode = normalizeRoomCode(state?.code || lobbyCodeDraft || 'DICE-4821');
-  const keepView = viewMode;
-  stopFbPolling();
-  stopLobbyPolling();
-  undoStack = [];
-  isJoining = false;
-  lobbyJoinErr = '';
-  lobbySecretErr = '';
-  lobbySecretDraft = '';
-  lobbySecretOpen = false;
-  lobbySelectedClassId = null;
-  lobbyPreviewRemote = null;
-  lobbyPreviewCode = '';
-  lastSyncTs = 0;
-
+// Connection changes and resets must not race pending player input.
+async function withRoomLock(work) {
+  if (roomBusy || isJoining) return;
+  roomBusy = true;
+  const app = document.getElementById('app');
+  const modal = document.getElementById('modalRoot');
+  app.inert = modal.inert = true;
   try {
-    const keysToRemove = [];
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (!k) continue;
-      if (k.startsWith('dice_rpg_room_') || k === 'dice_rpg_last_code' || k === 'dice_rpg_last_nick') {
-        keysToRemove.push(k);
-      }
-      if (resetFbUrl && k === 'dice_rpg_fb_cfg') {
-        keysToRemove.push(k);
-      }
-    }
-    keysToRemove.forEach(k => localStorage.removeItem(k));
-  } catch (e) {}
-
-  try {
-    sessionStorage.removeItem('dice_rpg_tab_role');
-    sessionStorage.removeItem('dice_rpg_tab_pid');
-    sessionStorage.removeItem('dice_rpg_tab_code');
-  } catch (e) {}
-
-  if (resetFbUrl) fbConfig = null;
-  fbSyncStatus = { state: 'idle', msg: '', lastOkAt: 0 };
-  loadFbConfig();
-  initBroadcast();
-  lobbyCodeDraft = keepCode;
-
-  if (fbConfig?.databaseURL) {
-    const res = await fetchRoomFromFirebase(keepCode, 3500);
-    if (res.ok && res.data && res.data.code) {
-      lobbyPreviewRemote = res.data;
-      lobbyPreviewCode = keepCode;
-      if (keepView !== 'lobby') {
-        state = res.data;
-        lastSyncTs = res.data.ts || 0;
-        saveLocal();
-      }
-    }
+    await flushRoomWrites();
+    await work();
+  } catch (error) {
+    writeFailure = error.message;
+    syncStatus();
+    toast(error.message, 'err');
+  } finally {
+    roomBusy = false;
+    app.inert = modal.inert = false;
+    if (viewMode === 'lobby') startLobbyPolling();
+    else startFbPolling();
+    render();
   }
-
-  if (keepView === 'lobby') {
-    viewMode = 'lobby';
-    startLobbyPolling();
-  } else if (state && normalizeRoomCode(state.code) === keepCode) {
-    if (keepView === 'tv' || keepView === 'gm' || keepView === 'split') {
-      startFbPolling();
-    } else {
-      viewMode = 'lobby';
-      startLobbyPolling();
-    }
-  } else {
-    viewMode = 'lobby';
-    startLobbyPolling();
-  }
-
-  toast(resetFbUrl ? '내 기기와 Firebase 주소를 기본값으로 초기화했습니다.' : '내 기기 상태를 초기화하고 최신 방 정보를 다시 불러왔습니다.', 'ok');
-  render();
 }
 
-async function performFullRoomReset() {
-  if (!state) return;
-  const code = normalizeRoomCode(state.code || lobbyCodeDraft || 'DICE-4821');
-  const localRev = state.rev || 0;
-  let remoteRev = 0;
-  if (fbConfig?.databaseURL) {
-    const res = await fetchRoomFromFirebase(code, 3000);
-    if (res.ok && res.data) remoteRev = res.data.rev || 0;
-  }
-  const nextRev = Math.max(localRev, remoteRev) + 1;
-  undoStack = [];
-  state = createNewRoom(code);
-  state.rev = nextRev;
-  state.ts = Date.now();
-  lastSyncTs = state.ts;
-  myPlayerId = null;
-  saveLocal();
-  try { if (bc) bc.postMessage({ type:'state', state }); } catch (e) {}
-  if (fbConfig?.databaseURL) await pushFirebase(state);
-  toast(`방 [${code}] 전체가 1-1 빈 방(0명)으로 초기화되었습니다.`, 'info');
-  render();
+function setDatabase(config) {
+  fbConfig = config;
+  try { localStorage.setItem('dice_rpg_fb_cfg', JSON.stringify(config || {disabled:true})); } catch(e) {}
+  clearRoomSession();
+  lobbyJoinErr = lobbySecretErr = lobbySecretDraft = '';
+  lobbySecretOpen = false;
+  lobbySelectedClassId = null;
+  if (config) syncStatus();
+}
+
+function performLocalDeviceReset(resetFbUrl=false) {
+  return withRoomLock(async () => {
+    const code = normalizeRoomCode(state?.code || lobbyCodeDraft);
+    const config = resetFbUrl ? {...DEFAULT_FIREBASE_CONFIG} : fbConfig;
+    const result = config?.databaseURL ? await fetchRoomFromFirebase(code, 5000, false, config) : null;
+    if (result && !result.ok) throw new Error(result.error);
+    // Preserve all local-only saves, including when there is no remote room.
+    setDatabase(config);
+    try {
+      for (const key of ['role','pid','code']) sessionStorage.removeItem('dice_rpg_tab_' + key);
+      localStorage.removeItem('dice_rpg_last_nick');
+    } catch(e) {}
+    lobbyCodeDraft = code;
+    lobbyNickDraft = '';
+    if (result?.data && viewMode !== 'lobby' && viewMode !== 'phone' && !resetFbUrl) {
+      state = result.data;
+      myPlayerId = state.players[0]?.id || null;
+      rememberRoom(state);
+    } else {
+      viewMode = 'lobby';
+      state = null;
+      myPlayerId = null;
+      lobbyPreviewRemote = result?.data || null;
+      lobbyPreviewCode = code;
+    }
+    toast(result?.data ? '최신 방 정보를 다시 불러왔습니다.' : '기기 상태를 초기화했습니다. 로컬 저장본은 유지됩니다.', 'ok');
+  });
+}
+
+function performFullRoomReset() {
+  if (!state || !['gm','split'].includes(viewMode)) return;
+  const code = state.code;
+  return withRoomLock(async () => {
+    const empty = createNewRoom(code);
+    if (state.accessCodes) empty.accessCodes = state.accessCodes;
+    if (fbConfig?.databaseURL) {
+      const result = await transactRoom(code, current => {
+        if (!current || current.rev !== state.rev) throw new Error('방이 변경되었습니다. 최신 상태를 확인하고 다시 초기화해 주세요.');
+        return empty;
+      });
+      state = result.room;
+    } else {
+      empty.rev = state.rev + 1;
+      state = empty;
+    }
+    clearRoomSession();
+    myPlayerId = null;
+    saveSessionTab();
+    rememberRoom(state, true);
+    syncStatus();
+    toast('방 전체를 1-1 빈 방으로 초기화했습니다.', 'ok');
+  });
 }
 
 function requestResetRoom() {
@@ -2718,13 +3015,14 @@ function clearStatusesObj(st) {
 }
 
 function gmAdjustBossHp(pct) {
-  if (!state?.boss) return;
+  if (!state?.boss || state.turnPhase === 'won') return;
   pushUndo(`GM 보스 HP ${pct>0?'+':''}${pct}%`);
   const delta = Math.round(state.boss.maxHp * (pct / 100));
   state.boss.hp = Math.max(0, Math.min(state.boss.maxHp, state.boss.hp + delta));
   logMsg(`[GM] 보스 HP ${delta>=0?'+':''}${delta} 조절 (${state.boss.hp}/${state.boss.maxHp})`);
   toast(`[GM] 보스 HP ${pct>0?'+':''}${pct}% 적용`, 'info');
-  commitState();
+  if (state.boss.hp === 0) handleVictory();
+  else commitState();
 }
 
 function gmClearBossBreak() {
@@ -2812,7 +3110,7 @@ function gmChangePlayerClass(pid, newClassId) {
   if (dup) { toast(`이미 ${dup.name}님이 [${cls.name}] 직업을 사용 중입니다.`, 'err'); render(); return; }
   pushUndo(`GM ${p.name} 직업 변경(${cls.name})`);
   p.classId = cls.id;
-  p.classCards = cls.cards.map(c => ({ ...JSON.parse(JSON.stringify(c)), enhanced:false, usedCount:0, socketed:[], locked:false, countdownProg:0, onceUsed:false }));
+  p.classCards = cls.cards.map(c => ({ ...c, uid: c.id + '_' + Math.random().toString(36).slice(2,6), enhanced:false, usedCount:0, socketed:[], locked:false, countdownProg:0, onceUsed:false }));
   logMsg(`[GM] ${p.name} 직업을 [${cls.name}](으)로 변경했습니다.`);
   toast(`${p.name} → ${cls.name} 변경 완료`, 'ok');
   commitState();
@@ -3138,13 +3436,16 @@ function renderRulesModal() {
 }
 
 // ===================== MODALS (SHOP / BAG / EVENT / FIREBASE) =====================
-function closeModal() { document.getElementById('modalRoot').innerHTML = ''; }
+function closeModal() {
+  _pendingConfirmCb = null;
+  document.getElementById('modalRoot').innerHTML = '';
+}
 
 function showShopModal() {
   if (!state.shop) return;
   const rerollCost = (state.shop.rerolls === 0 ? 15 : state.shop.rerolls === 1 ? 30 : 50) * (state.relics.includes('rel6') ? 0.5 : 1);
   document.getElementById('modalRoot').innerHTML = `
-  <div class="modal-bg" onclick="if(event.target===this)closeModal()">
+  <div data-room-action class="modal-bg" onclick="if(event.target===this)closeModal()">
     <div class="modal-box space-y-4">
       <div class="flex items-center justify-between">
         <div>
@@ -3182,17 +3483,19 @@ function buyShopItem(idx, target) {
   const it = state.shop.items[idx];
   if (!it || it.sold) return;
   if (state.coins < it.price) { toast('코인이 부족합니다!', 'err'); return; }
+  let destination;
   if (target === 'bag') {
     if (state.bag.length >= getBagMax()) { toast(`공용 가방(${getBagMax()}칸) 만석! 먼저 판매·버리기로 비워주세요.`, 'err'); openBagModal(); return; }
-    state.bag.push(it.card);
+    destination = state.bag;
   } else {
     const p = state.players.find(x=>x.id===target);
     if (!p) return;
     const used = p.inv.reduce((s,c)=>s+getCardSlots(c),0);
     if (used + getCardSlots(it.card) > 6) { toast(`${p.name} 인벤토리(6칸)가 부족합니다.`, 'warn'); return; }
-    p.inv.push(it.card);
+    destination = p.inv;
   }
   pushUndo(`상점 구매(${it.card.name})`);
+  destination.push(it.card);
   state.coins -= it.price;
   it.sold = true;
   if (!Array.isArray(state.purchasedCardIds)) state.purchasedCardIds = [];
@@ -3233,7 +3536,7 @@ function openBagModal() {
   const p = getMe(); if (!p) return;
   const used = p.inv.reduce((s,c)=>s+getCardSlots(c),0);
   document.getElementById('modalRoot').innerHTML = `
-  <div class="modal-bg" onclick="if(event.target===this)closeModal()">
+  <div data-room-action class="modal-bg" onclick="if(event.target===this)closeModal()">
     <div class="modal-box space-y-3">
       <div class="flex items-center justify-between">
         <div><h3 class="text-lg font-extrabold">🎒 파티 공용 가방 (${state.bag.length}/${getBagMax()})</h3><div class="text-xs text-slate-400">현재 대상: ${p.name} (${used}/6칸) · <span class="text-amber-300">배분 전 보관함 · 장착 후 본인 전속(공유/대여 불가)</span></div></div>
@@ -3281,9 +3584,8 @@ function sellFromBag(i) {
 
 function openEventModal() {
   const ev = EVENTS[Math.floor(Math.random()*EVENTS.length)];
-  state.event = ev;
   document.getElementById('modalRoot').innerHTML = `
-  <div class="modal-bg" onclick="if(event.target===this)closeModal()">
+  <div data-room-action class="modal-bg" onclick="if(event.target===this)closeModal()">
     <div class="modal-box space-y-4">
       <div class="flex justify-between items-center"><h3 class="text-lg font-extrabold">❓ ${ev.title}</h3><button class="btn text-xs" onclick="closeModal()">닫기</button></div>
       <p class="text-sm text-slate-300">${ev.desc}</p>
@@ -3323,7 +3625,7 @@ function openFbModal() {
       <div class="panel-2 p-2.5 text-xs flex items-center justify-between"><span>현재 상태</span>${fbStatusBadgeHtml()}</div>
       <div class="panel-2 p-3 text-xs text-slate-300 space-y-1">
         <div class="font-bold text-amber-300">3단계 무료 연동 가이드</div>
-        <div>1. Firebase 콘솔에서 프로젝트 생성 → Realtime Database(테스트 모드) 만들기</div>
+        <div>1. Firebase 콘솔에서 프로젝트 생성 → Realtime Database 만들기 및 접근 규칙 확인</div>
         <div>2. 데이터베이스 URL(<code>https://...firebaseio.com</code>)을 아래에 붙여넣기</div>
         <div>3. 저장 후 같은 방 코드를 입력하면 TV + 8~10대 폰이 실시간 동기화됩니다.</div>
       </div>
@@ -3348,25 +3650,37 @@ function openFbModal() {
 }
 
 function saveFbConfig() {
-  const url = document.getElementById('fbDbUrl').value.trim();
+  const databaseURL = document.getElementById('fbDbUrl').value.trim().replace(/\/+$/, '');
   const projectId = document.getElementById('fbProj').value.trim();
-  if (!url) { toast('Database URL을 입력하세요.', 'warn'); return; }
-  fbConfig = { databaseURL: url, projectId };
-  try { localStorage.setItem('dice_rpg_fb_cfg', JSON.stringify(fbConfig)); } catch(e){}
-  startFbPolling();
-  pushFirebase();
-  closeModal();
-  toast('Firebase 연동 저장 완료!', 'ok');
-  render();
+  try {
+    const url = new URL(databaseURL);
+    if (url.username || url.password || url.search || url.hash ||
+        !(url.protocol === 'https:' || (url.protocol === 'http:' && ['127.0.0.1','localhost'].includes(url.hostname)))) throw new Error();
+  } catch(e) { toast('올바른 Firebase Database URL을 입력하세요.', 'warn'); return; }
+  return withRoomLock(async () => {
+    const config = {databaseURL, projectId};
+    const code = normalizeRoomCode(state?.code || lobbyCodeDraft);
+    const result = await fetchRoomFromFirebase(code, 5000, false, config);
+    if (!result.ok) throw new Error(result.error);
+    // A change of backend must never copy one database's room over another.
+    setDatabase(config);
+    lobbyCodeDraft = code;
+    lobbyPreviewRemote = result.data;
+    lobbyPreviewCode = code;
+    state = null;
+    myPlayerId = null;
+    viewMode = 'lobby';
+    saveSessionTab();
+    toast('Firebase 연결을 확인했습니다. 방에 다시 입장해 주세요.', 'ok');
+  });
 }
 
 function clearFbConfig() {
-  fbConfig = null;
-  if (fbTimer) clearInterval(fbTimer);
-  try { localStorage.removeItem('dice_rpg_fb_cfg'); } catch(e){}
-  closeModal();
-  toast('로컬 실시간 모드로 전환했습니다.', 'info');
-  render();
+  return withRoomLock(async () => {
+    setDatabase(null);
+    if (state) rememberRoom(state);
+    toast('이 기기에서 로컬 모드로 전환했습니다.', 'info');
+  });
 }
 
 function exportJson() {
@@ -3387,7 +3701,13 @@ document.getElementById('importJsonInput').addEventListener('change', (e) => {
     try {
       const parsed = JSON.parse(reader.result);
       if (parsed && parsed.code && Array.isArray(parsed.players)) {
-        state = parsed; viewMode = 'tv'; myPlayerId = state.players[0]?.id || null; commitState();
+        if (pendingWrites.length || roomBusy || isJoining) return;
+        clearRoomSession();
+        state = hydrateRoom(parsed);
+        state.code = normalizeRoomCode(state.code);
+        viewMode = 'tv';
+        myPlayerId = state.players[0]?.id || null;
+        render();
         toast('백업 불러오기 성공!', 'ok');
       }
     } catch (err) { toast('올바른 JSON 백업 파일이 아닙니다.', 'err'); }
@@ -3395,122 +3715,98 @@ document.getElementById('importJsonInput').addEventListener('change', (e) => {
   reader.readAsText(file);
 });
 
-async function enterRole(role) {
-  if (isJoining) return;
+async function enterRole(role, specialCode=null) {
+  if (viewMode !== 'lobby' || isJoining || roomBusy) return;
   const code = normalizeRoomCode(document.getElementById('lobbyCode')?.value || lobbyCodeDraft);
   const nick = (document.getElementById('lobbyNick')?.value || lobbyNickDraft || '').trim();
+  const classId = lobbySelectedClassId;
   lobbyCodeDraft = code;
   lobbyNickDraft = nick;
-
+  lobbyJoinErr = '';
+  if (!code || /[.#$\[\]\/<>"]/.test(code)) {
+    lobbyJoinErr = '방 코드를 확인해 주세요.';
+    render(); return;
+  }
   if (role === 'phone' && !nick) {
     lobbyJoinErr = '닉네임을 입력해 주세요!';
-    render();
-    return;
+    render(); return;
   }
-
   isJoining = true;
+  document.getElementById('app').inert = true;
   render();
-  try {
-    let remoteExists = false;
-    let workingState = null;
-
-    if (fbConfig?.databaseURL) {
-      const res = await fetchRoomFromFirebase(code, 3500);
-      if (res.ok && res.data && res.data.code) {
-        remoteExists = true;
-        workingState = res.data;
-        lobbyPreviewRemote = res.data;
-        lobbyPreviewCode = code;
-      }
+  let playerId = null;
+  const join = (current, attempt) => {
+    lobbyPreviewRemote = current && copyRoom(current);
+    lobbyPreviewCode = code;
+    if (specialCode !== null) {
+      const codes = getAccessCodes(current);
+      const matched = specialCode === codes.gm ? 'gm' : specialCode === codes.tv ? 'tv' : specialCode === codes.test ? 'split' : null;
+      if (!matched) throw new Error('올바른 특수 코드가 아닙니다.');
+      role = matched;
     }
-
-    if (!workingState) {
-      const localRoom = (state && normalizeRoomCode(state.code) === code) ? state : loadLocal(code);
-      workingState = localRoom || createNewRoom(code);
+    if (role === 'tv' || (current && role !== 'phone')) return null;
+    const room = current || createNewRoom(code);
+    if (role !== 'phone') return room;
+    const existing = room.players.find(p => p.name.trim().toLowerCase() === nick.toLowerCase());
+    if (existing) {
+      if (attempt) throw new Error('방금 등록된 닉네임입니다. 이름을 확인해 주세요.');
+      playerId = existing.id;
+      return null;
     }
-    if (!Array.isArray(workingState.players)) workingState.players = [];
-    workingState.code = code;
-
-    if (role === 'phone') {
-      const existing = workingState.players.find(p => (p.name || '').trim().toLowerCase() === nick.toLowerCase());
-      if (existing) {
-        state = workingState;
-        myPlayerId = existing.id;
-        lastSyncTs = state.ts || 0;
-        try { localStorage.setItem('dice_rpg_last_nick', existing.name); } catch (e) {}
-        lobbyJoinErr = '';
-        lobbySelectedClassId = null;
-        viewMode = 'phone';
-        stopLobbyPolling();
-        saveSessionTab();
-        saveLocal();
-        initBroadcast();
-        if (fbConfig?.databaseURL) startFbPolling();
-        render();
-        maybeShowTutorial('phone');
-        return;
-      }
-      if (workingState.players.length >= 10) {
-        lobbyJoinErr = '방이 가득 찼습니다! (최대 10인)';
-        return;
-      }
-      if (!lobbySelectedClassId) {
-        lobbyJoinErr = '먼저 비어 있는 직업을 선택해 주세요!';
-        return;
-      }
-      const conflict = workingState.players.find(p => p.classId === lobbySelectedClassId);
-      if (conflict) {
-        lobbyJoinErr = `방금 ${conflict.name}님이 선택한 직업입니다. 다른 직업을 골라주세요!`;
-        lobbySelectedClassId = null;
-        lobbyPreviewRemote = workingState;
-        lobbyPreviewCode = code;
-        return;
-      }
-      const clsIdx = CLASSES.findIndex(c => c.id === lobbySelectedClassId);
-      const np = createInitialPlayer(nick, clsIdx >= 0 ? clsIdx : 0);
-      workingState.players.push(np);
-      state = workingState;
-      syncPartyScaling();
-      myPlayerId = np.id;
-      try { localStorage.setItem('dice_rpg_last_nick', nick); } catch (e) {}
-      lobbyJoinErr = '';
+    if (room.players.length >= 10) throw new Error('방이 가득 찼습니다! (최대 10인)');
+    const classIndex = CLASSES.findIndex(c => c.id === classId);
+    if (classIndex < 0) throw new Error('먼저 비어 있는 직업을 선택해 주세요!');
+    if (room.players.some(p => p.classId === classId)) {
       lobbySelectedClassId = null;
-      viewMode = 'phone';
-      stopLobbyPolling();
-      saveSessionTab();
-      initBroadcast();
-      if (fbConfig?.databaseURL) startFbPolling();
-      commitState();
-      maybeShowTutorial('phone');
-      return;
+      throw new Error('다른 플레이어가 선택한 직업입니다. 다른 직업을 골라주세요!');
     }
-
-    // TV / GM / Local Split
-    state = workingState;
-    myPlayerId = state.players[0]?.id || null;
-    lastSyncTs = remoteExists ? (state.ts || 0) : 0;
-    lobbyJoinErr = '';
-    viewMode = role;
-    stopLobbyPolling();
-    saveSessionTab();
-    saveLocal();
-    initBroadcast();
+    const player = createInitialPlayer(nick, classIndex);
+    playerId = player.id;
+    room.players.push(player);
+    syncPartyScaling(room);
+    return room;
+  };
+  try {
+    let room, written;
     if (fbConfig?.databaseURL) {
-      // TV is strictly read-only; GM/split only initializes remote if room does not exist yet
-      if (role !== 'tv' && !remoteExists) {
-        commitState();
-      }
-      startFbPolling();
+      ({room,written} = await transactRoom(code, join));
+    } else {
+      const local = loadLocal(code);
+      const draft = join(local, 0);
+      written = !!draft;
+      room = draft || local;
+      if (written) { room.rev = (room.rev || 0) + 1; room.ts = Date.now(); }
     }
-    render();
+    clearRoomSession();
+    state = hydrateRoom(room || createNewRoom(code));
+    viewMode = role;
+    myPlayerId = role === 'phone' ? playerId : state.players[0]?.id || null;
+    if (role === 'phone') {
+      try { localStorage.setItem('dice_rpg_last_nick',nick); } catch(e) {}
+    }
+    lobbySecretErr = lobbySecretDraft = '';
+    lobbySecretOpen = false;
+    lobbySelectedClassId = null;
+    saveSessionTab();
+    syncStatus();
+    rememberRoom(state, written);
+    startFbPolling();
     maybeShowTutorial(role);
+  } catch (error) {
+    lobbyJoinErr = error.message;
+    if (error.message.includes('Firebase')) syncStatus(error.message);
   } finally {
     isJoining = false;
+    document.getElementById('app').inert = false;
     render();
   }
 }
 
 function quickDemo(cnt=9) {
+  if (viewMode !== 'lobby' || isJoining) return;
+  clearRoomSession();
+  fbConfig = null;
+  viewMode = 'split';
   const code = 'DICE-' + Math.floor(1000 + Math.random()*9000);
   state = createNewRoom(code);
   addSamplePlayers(cnt);
