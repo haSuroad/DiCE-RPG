@@ -26,8 +26,12 @@ async function readRoom(code) {
 
 // A separate browser context prevents localStorage and BroadcastChannel from
 // masking cross-device problems. The emulator handles the actual ETag checks.
-async function device(t, code) {
-  const context = await browser.newContext({ serviceWorkers: 'block' });
+async function device(t, code, touch=false) {
+  const context = await browser.newContext({
+    serviceWorkers: 'block',
+    hasTouch: touch,
+    ...(touch ? { viewport:{width:390,height:844}, isMobile:true } : {})
+  });
   const page = await context.newPage();
   const errors = [];
   const client = { page, writes: [], code };
@@ -59,13 +63,13 @@ async function device(t, code) {
     return route.fulfill({ response });
   });
 
-  await page.addInitScript(({ base, code }) => {
+  await page.addInitScript(({ base, code, touch }) => {
     localStorage.setItem('dice_rpg_fb_cfg', JSON.stringify({ databaseURL: base }));
     localStorage.setItem('dice_rpg_last_code', code);
     for (const role of ['gm', 'phone', 'tv']) localStorage.setItem('dice_rpg_tut_' + role + '_v1', '1');
     // Poll explicitly so each client can act on the same revision.
-    window.setInterval = () => 0;
-  }, { base, code });
+    if (!touch) window.setInterval = () => 0;
+  }, { base, code, touch });
   await page.goto(base + '/index.html', { waitUntil: 'networkidle' });
   await page.evaluate(() => { audioMuted = true; });
   return client;
@@ -349,4 +353,47 @@ test('failed resets preserve the current room and cannot publish a blank snapsho
   assert.equal(gm.writes.length,1);
   assert.equal(await gm.page.evaluate(()=>state.players.length),5);
   assert.deepEqual(await readRoom(gm.code),before);
+});
+
+test('touch input and automatic polling carry a real card play to GM and TV', async t => {
+  const code = 'DICE-1600';
+  const [gm,tv,a,b] = await Promise.all(Array.from({length:4},()=>device(t,code,true)));
+  async function enterSpecial(client, code, role) {
+    const page = client.page;
+    await page.getByRole('button',{name:'특수 코드 입력'}).tap();
+    await page.locator('#lobbySecretCode').fill(code);
+    await page.locator('[onclick="unlockRoleByCode()"]').tap();
+    await page.waitForFunction(expected=>viewMode===expected,role,{timeout:8000});
+  }
+  async function enterByTouch(client,nick,id) {
+    const page=client.page;
+    await page.locator('#lobbyNick').fill(nick);
+    await page.locator(`[onclick="selectLobbyClass('${id}')"]`).tap();
+    assert.equal(await page.evaluate(()=>lobbySelectedClassId),id,'First tap after typing must select the class');
+    await page.locator(`[onclick="enterRole('phone')"]`).tap();
+    await page.waitForFunction(()=>viewMode==='phone',null,{timeout:8000});
+  }
+  await enterSpecial(gm,'GM-7777','gm');
+  await enterSpecial(tv,'TV-7777','tv');
+  await enterByTouch(a,'민수','sniper');
+  await enterByTouch(b,'서아','tank');
+  await a.page.waitForFunction(()=>state.players.length===2,null,{timeout:7000});
+  await a.page.locator('[onclick="addManualDie(3)"]').tap();
+  await a.page.locator('.die-chip').tap();
+  await b.page.locator('[onclick="addManualDie(2)"]').tap();
+  await a.page.waitForFunction(()=>state.players.some(p=>p.name==='서아'&&p.dice[0]===2),null,{timeout:7000});
+  assert.equal(await a.page.locator('.die-chip.selected').count(),1);
+  await a.page.locator('button[onclick^="tryUseCard"]').filter({hasText:'스나이퍼 샷'}).tap();
+  await Promise.all([a,b].map(client=>client.page.locator('[onclick="finishMyTurn()"]').tap()));
+  await Promise.all([gm,tv].map(client=>client.page.waitForFunction(()=>state.players.length===2&&state.players.every(p=>p.ready),null,{timeout:9000})));
+  const before=await readRoom(code);
+  assert.equal(before.players.find(p=>p.name==='민수').pendingActions[0].dmg,9);
+  assert.equal(before.exodProg,2);
+  await gm.page.locator('[onclick="requestResolvePartyTurn()"]').tap();
+  await gm.page.locator('[onclick="runConfirmedAction()"]').tap();
+  await tv.page.waitForFunction(()=>state.turnPhase==='boss',null,{timeout:7000});
+  assert.equal(await tv.page.evaluate(()=>state.boss.hp),before.boss.hp-9);
+  await gm.page.locator('[onclick="requestRunBossTurn()"]').tap();
+  await Promise.all([a,b,tv].map(client=>client.page.waitForFunction(()=>state.turn===2,null,{timeout:7000})));
+  assert.deepEqual(tv.writes,[]);
 });
