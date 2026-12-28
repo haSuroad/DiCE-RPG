@@ -3,6 +3,8 @@
   'use strict';
   const database = 'https://dice-rpg-6199f-default-rtdb.asia-southeast1.firebasedatabase.app';
   const signIn = 'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword';
+  // Only a sign-in alias. The authenticated UID must still be granted access by RTDB.
+  const adminEmail = 'admin@dice-rpg-6199f.invalid';
   const el = id => document.getElementById(id);
   const status = (message, error=false) => {
     el('status').textContent = message;
@@ -18,6 +20,17 @@
     ...options, redirect:'error', cache:'no-store', credentials:'omit',
     signal:AbortSignal.any([session.signal, AbortSignal.timeout(20000)])
   });
+
+  async function webApiKey() {
+    const manual = el('apiKey').value.trim();
+    if (manual) return manual;
+    // Only the public client key is requested here. Neither credentials nor a token
+    // are sent to the config path, and it cannot change the destination of login.
+    const response = await request(database + '/dicePublic/webApiKey.json');
+    if (!response.ok) return null;
+    const key = await response.json();
+    return typeof key === 'string' && /^[A-Za-z0-9_-]{20,128}$/.test(key) ? key : null;
+  }
 
   function finish(message, error=false) {
     clearTimeout(expiry);
@@ -35,13 +48,24 @@
   el('login').onsubmit = async event => {
     event.preventDefault();
     if (session) return;
+    const id = el('email').value.trim();
+    const email = id.toLowerCase() === 'admin' ? adminEmail : id;
+    if (!/^[^\s@]+@[^\s@]+$/.test(email)) {
+      return finish('아이디 admin 또는 등록된 관리자 이메일을 입력하세요.', true);
+    }
     const current = session = new AbortController();
     el('loginButton').disabled = true;
     status('관리자 권한을 확인하고 있습니다…');
-    const body = JSON.stringify({email:el('email').value.trim(), password:el('password').value, returnSecureToken:true});
+    const body = JSON.stringify({email, password:el('password').value, returnSecureToken:true});
     el('password').value = '';
     try {
-      const login = await request(signIn + '?key=' + encodeURIComponent(el('apiKey').value.trim()), {
+      const key = await webApiKey();
+      if (session !== current) return;
+      if (!key) {
+        el('settings').open = true;
+        return finish('웹 API 키 설정이 필요합니다. 프로젝트 소유자에게 요청하거나 아래에서 직접 입력해 주세요.', true);
+      }
+      const login = await request(signIn + '?key=' + encodeURIComponent(key), {
         method:'POST', headers:{'Content-Type':'application/json'}, body
       });
       if (!login.ok) return finish('로그인에 실패했습니다. 프로젝트 웹 API 키와 관리용 계정을 확인하세요.', true);
