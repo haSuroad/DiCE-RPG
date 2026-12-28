@@ -798,7 +798,7 @@ function initBroadcast() {
         if (code === normalizeRoomCode(lobbyCodeDraft) && isRemoteNewer(incoming, lobbyPreviewRemote)) {
           lobbyPreviewRemote = incoming;
           lobbyPreviewCode = code;
-          if (!document.activeElement?.id?.startsWith('lobby')) render();
+          refreshLobbyChoices();
         }
       } else if (state?.code === code && isRemoteNewer(incoming, state)) {
         acceptRemote(incoming);
@@ -935,12 +935,15 @@ async function pollLobbyPreviewOnce() {
   if (session !== sessionVersion || viewMode !== 'lobby' || normalizeRoomCode(lobbyCodeDraft) !== code || isJoining || roomBusy) return;
   const prevStatus = fbSyncStatus.state;
   syncStatus(res.error);
-  const changed = res.ok && (isRemoteNewer(res.data, lobbyPreviewRemote) || (res.data === null && lobbyPreviewRemote !== null));
-  if (res.ok && (changed || lobbyPreviewCode !== code)) {
+  const changed = res.ok && (lobbyPreviewCode !== code || isRemoteNewer(res.data, lobbyPreviewRemote) ||
+    (res.data === null && lobbyPreviewRemote !== null));
+  if (changed) {
     lobbyPreviewRemote = res.data;
     lobbyPreviewCode = code;
   }
-  if ((changed || fbSyncStatus.state !== prevStatus) && !document.activeElement?.id?.startsWith('lobby')) render();
+  if (changed) refreshLobbyChoices();
+  const status = document.getElementById('lobbyStatus');
+  if (status && fbSyncStatus.state !== prevStatus) status.innerHTML = fbStatusBadgeHtml();
 }
 
 function startLobbyPolling() {
@@ -2112,7 +2115,7 @@ function onLobbyFieldChange() {
     lobbySelectedClassId = null;
     pollLobbyPreviewOnce();
   }
-  render();
+  if (!codeChanged || !fbConfig?.databaseURL) refreshLobbyChoices();
 }
 
 function selectLobbyClass(classId) {
@@ -2129,12 +2132,13 @@ function selectLobbyClass(classId) {
   render();
 }
 
-function renderLobby() {
-  const lastCode = (() => { try { return localStorage.getItem('dice_rpg_last_code') || ''; } catch(e){ return ''; } })();
-  const lastNick = (() => { try { return localStorage.getItem('dice_rpg_last_nick') || ''; } catch(e){ return ''; } })();
-  if (!lobbyCodeDraft) lobbyCodeDraft = (lastCode || 'DICE-4821').toUpperCase();
-  if (lobbyNickDraft === '' && lastNick) lobbyNickDraft = lastNick;
+// Keep the focused input and the next tap target alive during field changes.
+function refreshLobbyChoices() {
+  const choices = document.getElementById('lobbyChoices');
+  if (choices) choices.innerHTML = renderLobbyChoices();
+}
 
+function renderLobbyChoices() {
   const previewRoom = getLobbyPreviewRoom(lobbyCodeDraft);
   const players = previewRoom?.players || [];
   const nickTrim = lobbyNickDraft.trim();
@@ -2144,28 +2148,6 @@ function renderLobby() {
   players.forEach(p => { takenMap[p.classId] = p.name; });
 
   return `
-  <div class="max-w-3xl mx-auto p-4 md:p-8 space-y-4">
-    <div class="text-center space-y-1.5 pt-2">
-      <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 text-xs font-semibold">실물 주사위 · 실시간 레이드 · 16직업 중복 불가</div>
-      <h1 class="text-2xl md:text-3xl font-extrabold tracking-tight">다이스 RPG: 7지역 레이드</h1>
-      <p class="text-xs md:text-sm text-slate-400">방 코드 · 닉네임을 입력하고 비어 있는 직업을 선택해 입장하세요</p>
-    </div>
-
-    <div class="panel p-4 md:p-5 space-y-4">
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div>
-          <label class="text-xs text-slate-400 block mb-1">방 코드</label>
-          <input id="lobbyCode" value="${lobbyCodeDraft}" onchange="onLobbyFieldChange()" class="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-sm font-bold tracking-wider uppercase" placeholder="DICE-4821">
-        </div>
-        <div>
-          <div class="flex items-center justify-between mb-1">
-            <label class="text-xs text-slate-400">닉네임</label>
-            <button type="button" class="text-[11px] text-amber-300 hover:underline" onclick="openRulesModal('classes')">직업 미리보기</button>
-          </div>
-          <input id="lobbyNick" value="${lobbyNickDraft}" oninput="lobbyNickDraft=this.value;lobbyJoinErr='';" onchange="onLobbyFieldChange()" class="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-sm font-semibold" placeholder="예: 민수" onkeydown="if(event.key==='Enter')enterRole('phone')">
-        </div>
-      </div>
-
       ${existing ? `
       <div class="px-3 py-2 rounded-xl bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 text-xs font-bold flex items-center justify-between gap-2">
         <span>✅ 기존 캐릭터 재입장: ${existing.name} (${existingCls?.name || '-'})</span>
@@ -2202,11 +2184,41 @@ function renderLobby() {
         </div>
       </div>
 
-      ${lobbyJoinErr ? `<div class="px-3 py-2 rounded-xl bg-rose-500/15 border border-rose-400/50 text-rose-200 text-xs font-bold text-center">⚠️ ${lobbyJoinErr}</div>` : ''}
+      ${lobbyJoinErr ? `<div class="px-3 py-2 rounded-xl bg-rose-500/15 border border-rose-400/50 text-rose-200 text-xs font-bold text-center">⚠️ ${lobbyJoinErr}</div>` : ''}`;
+}
+
+function renderLobby() {
+  const lastCode = (() => { try { return localStorage.getItem('dice_rpg_last_code') || ''; } catch(e){ return ''; } })();
+  if (!lobbyCodeDraft) lobbyCodeDraft = (lastCode || 'DICE-4821').toUpperCase();
+
+  return `
+  <div class="max-w-3xl mx-auto p-4 md:p-8 space-y-4">
+    <div class="text-center space-y-1.5 pt-2">
+      <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 text-xs font-semibold">실물 주사위 · 실시간 레이드 · 16직업 중복 불가</div>
+      <h1 class="text-2xl md:text-3xl font-extrabold tracking-tight">다이스 RPG: 7지역 레이드</h1>
+      <p class="text-xs md:text-sm text-slate-400">방 코드 · 닉네임을 입력하고 비어 있는 직업을 선택해 입장하세요</p>
+    </div>
+
+    <div class="panel p-4 md:p-5 space-y-4">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label class="text-xs text-slate-400 block mb-1">방 코드</label>
+          <input id="lobbyCode" value="${lobbyCodeDraft}" onchange="onLobbyFieldChange()" class="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-sm font-bold tracking-wider uppercase" placeholder="DICE-4821">
+        </div>
+        <div>
+          <div class="flex items-center justify-between mb-1">
+            <label class="text-xs text-slate-400">닉네임</label>
+            <button type="button" class="text-[11px] text-amber-300 hover:underline" onclick="openRulesModal('classes')">직업 미리보기</button>
+          </div>
+          <input id="lobbyNick" value="${lobbyNickDraft}" oninput="onLobbyFieldChange()" class="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-sm font-semibold" placeholder="예: 민수" onkeydown="if(event.key==='Enter')enterRole('phone')">
+        </div>
+      </div>
+
+      <div id="lobbyChoices" class="space-y-4">${renderLobbyChoices()}</div>
 
       <button class="btn btn-green w-full justify-center py-3 text-base font-extrabold" ${isJoining?'disabled':''} onclick="enterRole('phone')">${isJoining ? '⏳ 방 정보 확인 중...' : '📱 플레이어 입장'}</button>
 
-      <div class="text-center">
+      <div id="lobbyStatus" role="status" class="text-center">
         ${fbStatusBadgeHtml()}
       </div>
     </div>
@@ -3818,6 +3830,7 @@ function quickDemo(cnt=9) {
 
 loadFbConfig();
 initBroadcast();
+try { lobbyNickDraft = localStorage.getItem('dice_rpg_last_nick') || ''; } catch(e) {}
 render();
 startLobbyPolling();
 </script>
