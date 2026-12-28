@@ -57,6 +57,19 @@ beforeEach(async () => {
   await request('/', { as: owner, body: seed });
 });
 
+test('only the Firebase web app identifier is public and clients cannot change it', async () => {
+  const key = '/dicePublic/webApiKey';
+  const fixture = { webApiKey: 'demo-web-key', sibling: 'private' };
+  await request('/dicePublic', { as: owner, body: fixture });
+  for (const as of [undefined, player, admin]) {
+    assert.equal((await request(key, { as })).data, fixture.webApiKey);
+    await request(key, { as, body: 'replacement', expect: denied });
+    await request(key, { as, body: null, expect: denied });
+    await request('/dicePublic', { as, expect: denied });
+    await request('/dicePublic/sibling', { as, expect: denied });
+  }
+});
+
 test('users can read only their own admin flag and cannot grant privileges', async () => {
   for (const uid of [player, admin]) {
     assert.equal((await request('/admins/' + uid, { as: uid })).data, seed.admins[uid]);

@@ -2,6 +2,12 @@
   "rules": {
     ".read": false,
     ".write": false,
+    "dicePublic": {
+      "webApiKey": {
+        ".read": true,
+        ".write": false
+      }
+    },
     "admins": {
       "$uid": {
         ".read": "auth != null && auth.uid === $uid"

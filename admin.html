@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src https://identitytoolkit.googleapis.com https://dice-rpg-6199f-default-rtdb.asia-southeast1.firebasedatabase.app; base-uri 'none'; form-action 'none'; object-src 'none'">
-  <title>DB 전체 초기화 · DiCE RPG</title>
+  <title>관리자 로그인 · DiCE RPG</title>
   <style>
     * { box-sizing:border-box }
     body { margin:0; color:#f1f5f9; background:#090e1e; font:16px/1.55 system-ui,sans-serif; word-break:keep-all; overflow-wrap:anywhere; color-scheme:dark }
@@ -34,29 +34,31 @@
 <body>
 <main>
   <a href="./index.html">← DiCE RPG 로비</a>
-  <h1>DB 전체 초기화</h1>
-  <p>기본 프로젝트 <strong>dice-rpg-6199f</strong>의 <strong>/rooms</strong>에 저장된 모든 방과 캐릭터, 전투 기록, 방별 접속 코드를 삭제합니다. 관리자 계정과 기기에 저장된 오프라인 게임은 유지됩니다.</p>
-  <p>진행 중인 게임을 먼저 종료해 주세요. 한 방만 다시 시작하려면 GM 화면의 ‘시뮬레이터 &amp; 디버그 → 방 전체 초기화’를 이용하세요.</p>
+  <h1>게임 DB 관리</h1>
+  <p>기본 프로젝트 <strong>dice-rpg-6199f</strong>의 게임 방을 백업하거나 초기화할 수 있습니다. 로그인하면 방 수와 등록된 캐릭터 수를 확인합니다.</p>
   <p id="status" role="status" aria-live="polite"></p>
   <form id="login" autocomplete="off">
-    <h2>Firebase 관리자 확인</h2>
-    <label>프로젝트 웹 API 키<input id="apiKey" required autocapitalize="none" spellcheck="false" placeholder="Firebase 프로젝트 설정의 웹 API 키"></label>
-    <label>관리자 이메일<input id="email" type="email" required autocomplete="username"></label>
-    <label>Firebase Authentication 비밀번호<input id="password" type="password" required autocomplete="current-password"></label>
-    <button id="loginButton" disabled>로그인하고 삭제 범위 확인</button>
-    <p>GM 코드는 사용할 수 없습니다. 관리용 Firebase 계정을 사용하세요.</p>
-    <details>
-      <summary>처음 설정하는 경우</summary>
+    <h2>관리자 로그인</h2>
+    <label>아이디<input id="email" type="text" required autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="admin 또는 기존 관리자 이메일"></label>
+    <label>비밀번호<input id="password" type="password" required autocomplete="current-password"></label>
+    <button id="loginButton" disabled>로그인</button>
+    <p>기존 관리자는 이메일로도 로그인할 수 있습니다. 진행자(GM) 코드는 게임 로비에서 사용하세요.</p>
+    <details id="settings">
+      <summary>최초 설정 및 웹 API 키 직접 입력</summary>
       <ol>
-        <li>프로젝트 소유자가 Firebase Authentication에서 이메일 및 비밀번호 로그인을 켜고 관리용 사용자를 만듭니다.</li>
-        <li>Realtime Database에 저장소의 관리자 보안 규칙을 적용하고 <code>/admins/사용자UID</code>를 불리언 <code>true</code>로 등록합니다.</li>
-        <li>프로젝트 설정에서 웹 API 키를 확인합니다. 서비스 계정 키를 입력하지 마세요.</li>
+        <li>프로젝트 소유자가 Firebase Authentication에서 이메일 및 비밀번호 로그인을 켜고 <code>admin@dice-rpg-6199f.invalid</code> 사용자를 직접 만듭니다.</li>
+        <li>Realtime Database에 관리자 보안 규칙을 적용한 뒤 <code>/admins/사용자UID</code>를 불리언 <code>true</code>로 등록합니다.</li>
+        <li><code>/dicePublic/webApiKey</code>에 Firebase 웹 API 키를 등록하면 다음부터 자동으로 불러옵니다. 이 경로는 공개됩니다.</li>
       </ol>
+      <label>웹 API 키 직접 입력 (선택)<input id="apiKey" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="자동 설정을 사용하려면 비워 두세요"></label>
+      <p>서비스 계정 키나 비밀번호를 웹 API 키로 사용하지 마세요.</p>
       <a href="https://github.com/raider0205/DiCE-RPG/blob/main/ADMIN.md" target="_blank" rel="noopener noreferrer">설정 및 백업 복원 안내 ↗</a>
     </details>
   </form>
   <section id="review" hidden>
     <h2 id="summary"></h2>
+    <p><strong>전체 초기화</strong>를 실행하면 <strong>/rooms</strong> 아래 모든 방과 캐릭터, 전투 기록, 방별 접속 코드가 삭제됩니다. 관리자와 기기의 오프라인 게임은 유지됩니다.</p>
+    <p>진행 중인 게임을 먼저 종료해 주세요. 한 방만 다시 시작하려면 GM 화면의 ‘시뮬레이터 &amp; 디버그 → 방 전체 초기화’를 이용하세요.</p>
     <p>백업에는 닉네임과 방 접속 코드가 포함됩니다. 파일을 안전한 곳에 보관하세요.</p>
     <button id="backup">1. 전체 방 JSON 백업 받기</button>
     <p>다운로드가 완료되면 아래에 <strong id="phrase"></strong>를 입력하세요. 이 작업은 게임에서 되돌릴 수 없습니다.</p>

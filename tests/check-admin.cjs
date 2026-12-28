@@ -7,7 +7,7 @@ const { chromium } = require('playwright');
 const origin = 'https://dice.test';
 const identity = 'https://identitytoolkit.googleapis.com';
 const database = 'https://dice-rpg-6199f-default-rtdb.asia-southeast1.firebasedatabase.app';
-const apiKey = 'test-api-key';
+const apiKey = 'demo-dice-public-web-key';
 const email = 'admin@example.invalid';
 const password = 'test-password';
 const etag = '"two-rooms"';
@@ -28,7 +28,8 @@ after(async () => { await browser?.close(); });
 
 // Every request is fulfilled from disk or a fixture, or aborted. This suite
 // must never send a login or a reset request to the configured database.
-async function openPanel(t, { admin = true, data = rooms, tag = etag, stale = false } = {}) {
+async function openPanel(t, { admin = true, data = rooms, tag = etag, stale = false,
+  id = email, manualKey = true, publicKey = apiKey, loginDenied = false } = {}) {
   const context = await browser.newContext({ serviceWorkers: 'block', acceptDownloads: true });
   const calls = [];
   const errors = [];
@@ -56,11 +57,17 @@ async function openPanel(t, { admin = true, data = rooms, tag = etag, stale = fa
     if (method === 'OPTIONS' && [identity, database].includes(url.origin)) {
       return route.fulfill({ status: 204, headers });
     }
+    if (method === 'GET' && url.href === database + '/dicePublic/webApiKey.json') {
+      calls.push('web config');
+      return route.fulfill({ headers, contentType:'application/json', body:JSON.stringify(publicKey) });
+    }
     if (method === 'POST' && url.origin === identity && url.pathname === '/v1/accounts:signInWithPassword'
         && url.searchParams.get('key') === apiKey) {
       const body = request.postDataJSON();
-      if (body.email !== email || body.password !== password) errors.push('Incorrect sign-in payload');
+      const expectedEmail = id === email ? email : 'admin@dice-rpg-6199f.invalid';
+      if (body.email !== expectedEmail || body.password !== password) errors.push('Incorrect sign-in payload');
       calls.push('login');
+      if (loginDenied) return route.fulfill({ status:400, headers, json:{error:{message:'INVALID_LOGIN_CREDENTIALS'}} });
       return route.fulfill({ headers, json: { localId: 'test-admin', idToken: 'demo-token' } });
     }
     if (url.origin === database && url.searchParams.get('auth') === 'demo-token') {
@@ -91,8 +98,13 @@ async function openPanel(t, { admin = true, data = rooms, tag = etag, stale = fa
   page.on('pageerror', error => errors.push(error.stack));
   await page.goto(origin + '/admin.html');
   assert.deepEqual(calls, []);
-  await page.locator('#apiKey').fill(apiKey);
-  await page.locator('#email').fill(email);
+  if (manualKey) {
+    await page.locator('#settings summary').click();
+    await page.locator('#apiKey').fill(apiKey);
+  } else {
+    assert.equal(await page.locator('#login input:visible').count(), 2);
+  }
+  await page.locator('#email').fill(id);
   await page.locator('#password').fill(password);
   await page.locator('#loginButton').click();
   return { page, calls };
@@ -117,6 +129,40 @@ async function finished(page, phrase) {
     !document.querySelector('#loginButton').disabled, phrase);
   await unavailable(page, '#reset');
 }
+
+test('admin ID resolves through Firebase Auth and retains the UID authorization check', async t => {
+  const {page,calls} = await openPanel(t, { id:'admin', manualKey:false });
+  await page.locator('#backup:enabled').waitFor();
+  assert.deepEqual(calls, ['web config', ...readCalls]);
+  assert.equal(await page.inputValue('#password'), '');
+  assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length]), [0,0]);
+  await page.locator('#cancel').click();
+  await finished(page, '취소');
+});
+
+test('the admin alias alone cannot grant a Firebase user permission', async t => {
+  const {page,calls} = await openPanel(t, { id:'admin', manualKey:false, admin:false });
+  await finished(page, '관리자 권한');
+  assert.deepEqual(calls, ['web config','login','check admin']);
+});
+
+test('wrong credentials stop at sign-in without any DB access beyond public configuration', async t => {
+  const {page,calls} = await openPanel(t, { id:'admin', manualKey:false, loginDenied:true });
+  await finished(page, '로그인에 실패');
+  assert.deepEqual(calls, ['web config','login']);
+});
+
+test('missing public configuration prompts for the web key and supports the manual fallback', async t => {
+  const {page,calls} = await openPanel(t, { id:'admin', manualKey:false, publicKey:null });
+  await finished(page, '웹 API 키 설정');
+  assert.deepEqual(calls, ['web config']);
+  assert.equal(await page.inputValue('#password'), '');
+  await page.fill('#apiKey', apiKey);
+  await page.fill('#password', password);
+  await page.click('#loginButton');
+  await page.locator('#backup:enabled').waitFor();
+  assert.deepEqual(calls, ['web config', ...readCalls]);
+});
 
 test('reset requires the exact room count and a downloaded backup, then clears only that version', async t => {
   const { page, calls } = await openPanel(t);
