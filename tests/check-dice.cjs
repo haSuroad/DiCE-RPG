@@ -24,6 +24,20 @@ async function readRoom(code) {
   return response.json();
 }
 
+// Model a wipe for one test's key only, in this run's local demo namespace.
+async function removeEmulatorRoom(code) {
+  assert.match(code, /^DICE-\d{4}$/);
+  const response = await fetch(`${base}/rooms/${code}.json?ns=${ns}`, { method: 'DELETE', redirect: 'error' });
+  assert.equal(response.status, 200);
+}
+
+async function assertInLobby(client) {
+  assert.deepEqual(await client.page.evaluate(() => [
+    viewMode, state, confirmedRoom, myPlayerId, pendingWrites.length,
+    sessionStorage.getItem('dice_rpg_tab_pid'), sessionStorage.getItem('dice_rpg_tab_code')
+  ]), ['lobby', null, null, null, 0, null, null]);
+}
+
 // A separate browser context prevents localStorage and BroadcastChannel from
 // masking cross-device problems. The emulator handles the actual ETag checks.
 async function device(t, code, touch=false) {
@@ -355,6 +369,94 @@ test('failed resets preserve the current room and cannot publish a blank snapsho
   assert.deepEqual(await readRoom(gm.code),before);
 });
 
+test('a failed poll preserves play but confirmed deletion ends every session and keeps offline saves', async t => {
+  const code = 'DICE-1700';
+  const gm = await host(t, code);
+  const phone = await enter(await device(t, code), 'phone', 'A', 'sniper');
+  const tv = await enter(await device(t, code), 'tv');
+  const clients = [gm, phone, tv];
+  const offline = await phone.page.evaluate(() => {
+    const saved = JSON.stringify({...state, coins: 4321});
+    localStorage.setItem('dice_rpg_room_' + state.code, saved);
+    return saved;
+  });
+  const before = await readRoom(code);
+  for (const client of clients) client.writes.length = 0;
+  await removeEmulatorRoom(code);
+  phone.failNextRead = true;
+  assert.equal(await poll(phone), before.rev);
+  assert.deepEqual(await phone.page.evaluate(() => [viewMode, fbSyncStatus.state]), ['phone', 'err']);
+  await Promise.all(clients.map(async client => {
+    await act(client, () => pollActiveRoomOnce());
+    await assertInLobby(client);
+    assert.deepEqual(client.writes, []);
+  }));
+  assert.equal(await phone.page.evaluate(c => localStorage.getItem('dice_rpg_room_' + c), code), offline);
+  assert.equal(await phone.page.evaluate(c => getLobbyPreviewRoom(c), code), null);
+  assert.equal(await readRoom(code), null);
+});
+
+test('queued GM edits cannot recreate a deleted room before the next poll', async t => {
+  const gm = await host(t, 'DICE-1800');
+  gm.writes.length = 0;
+  await removeEmulatorRoom(gm.code);
+  await act(gm, () => { gmAdjustCoins(30); gmAdjustCoins(30); });
+  await assertInLobby(gm);
+  assert.deepEqual(gm.writes, []);
+  assert.equal(await readRoom(gm.code), null);
+});
+
+test('deletion between a join GET and PUT cannot turn a conflict retry into room creation', async t => {
+  const code = 'DICE-1900';
+  await host(t, code);
+  const phone = await device(t, code);
+  phone.waitForPeer = async () => {
+    delete phone.waitForPeer;
+    await removeEmulatorRoom(code);
+  };
+  await act(phone, () => {
+    document.getElementById('lobbyNick').value = 'A';
+    lobbySelectedClassId = 'sniper';
+    return enterRole('phone');
+  });
+  assert.deepEqual(phone.writes, ['PUT']);
+  await assertInLobby(phone);
+  assert.equal(await readRoom(code), null);
+});
+
+test('TV can wait for an uncreated room and follow its first real snapshot without writing', async t => {
+  const code = 'DICE-2000';
+  const tv = await enter(await device(t, code), 'tv');
+  await act(tv, () => pollActiveRoomOnce());
+  assert.equal(await tv.page.evaluate(() => viewMode), 'tv');
+  assert.equal(await readRoom(code), null);
+  await host(t, code);
+  const created = await readRoom(code);
+  assert.ok(created.roomId);
+  assert.equal(await poll(tv), created.rev);
+  assert.deepEqual(await tv.page.evaluate(() => [viewMode, state.roomId]), ['tv', created.roomId]);
+  assert.deepEqual(tv.writes, []);
+});
+
+test('a replacement room with the same code and lower revision expires old roles and refreshes lobby previews', async t => {
+  const code = 'DICE-2100';
+  const gm = await host(t, code);
+  await act(gm, () => gmAdjustCoins(30));
+  const old = await readRoom(code);
+  const lobby = await device(t, code);
+  assert.equal(await lobby.page.evaluate(() => lobbyPreviewRemote.roomId), old.roomId);
+  await removeEmulatorRoom(code);
+  await host(t, code);
+  const fresh = await readRoom(code);
+  assert.ok(fresh.roomId && old.roomId && fresh.roomId !== old.roomId);
+  assert.ok(fresh.rev < old.rev);
+  await act(gm, () => pollActiveRoomOnce());
+  await assertInLobby(gm);
+  await act(lobby, () => pollLobbyPreviewOnce());
+  assert.equal(await lobby.page.evaluate(() => lobbyPreviewRemote.roomId), fresh.roomId);
+  assert.deepEqual(await readRoom(code), fresh);
+});
+
 test('touch input and automatic polling carry a real card play to GM and TV', async t => {
   const code = 'DICE-1600';
   const [gm,tv,a,b] = await Promise.all(Array.from({length:4},()=>device(t,code,true)));
@@ -396,4 +498,43 @@ test('touch input and automatic polling carry a real card play to GM and TV', as
   await gm.page.locator('[onclick="requestRunBossTurn()"]').tap();
   await Promise.all([a,b,tv].map(client=>client.page.waitForFunction(()=>state.turn===2,null,{timeout:7000})));
   assert.deepEqual(tv.writes,[]);
+});
+
+test('four legacy characters can rejoin by literal nickname without new registrations or writes', async t => {
+  const code = 'DICE-2200';
+  const gm = await host(t, code);
+  const names = ['가람', '달빛 기사', '<b>구름</b>', '"별" & <푸른별>'];
+  const room = await gm.page.evaluate(names => {
+    const jobs = ['doctor','deserter','cleric','explorer'];
+    state.players = names.map((name, i) => createInitialPlayer(name, CLASSES.findIndex(c => c.id === jobs[i])));
+    state.log = names.slice();
+    delete state.roomId;
+    delete state.rev;
+    delete state.turnPhase;
+    return state;
+  }, names);
+  const seeded = await fetch(base + '/rooms/' + code + '.json?ns=' + ns, {
+    method:'PUT', redirect:'error', body:JSON.stringify(room)
+  });
+  assert.equal(seeded.status, 200);
+  const saved = await readRoom(code);
+  const phone = await device(t, code, true);
+  const page = phone.page;
+  for (const [index, name] of names.entries()) {
+    await page.locator('#lobbyNick').fill('');
+    await page.waitForFunction(() => lobbyPreviewRemote?.players.length === 4);
+    const roster = page.locator('#lobbyChoices details');
+    await roster.locator('summary').tap();
+    assert.ok((await roster.textContent()).includes(name));
+    assert.equal(await roster.locator('b').count(), 0);
+    await page.locator('#lobbyNick').fill(name);
+    await page.locator('#rejoinPlayer').tap();
+    await page.waitForFunction(() => viewMode === 'phone');
+    assert.deepEqual(await page.evaluate(() => [myPlayerId, getMe().name, state.players.length]),
+      [room.players[index].id, name, 4]);
+    assert.ok((await page.locator('#app').textContent()).includes(name));
+    await page.evaluate(() => leaveToLobby());
+  }
+  assert.deepEqual(phone.writes, []);
+  assert.deepEqual(await readRoom(code), saved);
 });

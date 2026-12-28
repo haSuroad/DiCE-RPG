@@ -1,0 +1,20 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "admins": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid"
+      }
+    },
+    "rooms": {
+      ".read": "auth != null && root.child('admins').child(auth.uid).val() === true",
+      ".write": "auth != null && root.child('admins').child(auth.uid).val() === true && !newData.exists()",
+      "$code": {
+        ".read": true,
+        ".write": "newData.exists()",
+        ".validate": "newData.child('code').val() === $code && newData.child('boss').hasChildren(['hp', 'maxHp']) && newData.child('rev').isNumber() && newData.child('rev').val() === (data.child('rev').exists() ? data.child('rev').val() + 1 : 1) && (data.exists() ? newData.child('roomId').val() === data.child('roomId').val() : newData.child('roomId').isString() && newData.child('roomId').val().length > 0)"
+      }
+    }
+  }
+}

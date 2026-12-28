@@ -419,6 +419,8 @@ let lobbyPreviewCode = '';
 let lobbyFbTimer = null;
 let isJoining = false;
 let fbTimer = null;
+let waitingForFirstRoom = false;
+let pollSequence = 0, lastAppliedPoll = 0;
 let fbSyncStatus = { state: 'idle', msg: '', lastOkAt: 0 };
 
 function playSfx(type) {
@@ -435,6 +437,12 @@ function playSfx(type) {
     else if (type === 'break') { osc.type='sawtooth'; osc.frequency.setValueAtTime(320, now); osc.frequency.exponentialRampToValueAtTime(880, now+0.22); gain.gain.setValueAtTime(0.14, now); gain.gain.exponentialRampToValueAtTime(0.001, now+0.25); osc.start(now); osc.stop(now+0.26); }
     else if (type === 'win') { osc.type='triangle'; osc.frequency.setValueAtTime(440, now); osc.frequency.setValueAtTime(554, now+0.12); osc.frequency.setValueAtTime(659, now+0.24); gain.gain.setValueAtTime(0.12, now); gain.gain.exponentialRampToValueAtTime(0.001, now+0.5); osc.start(now); osc.stop(now+0.52); }
   } catch (e) {}
+}
+
+// Keep saved names and logs unchanged. Escape once at the HTML boundary.
+function escapeHtml(value) {
+  const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+  return String(value ?? '').replace(/[&<>"']/g, char => entities[char]);
 }
 
 function toast(msg, tone='info') {
@@ -553,6 +561,7 @@ function createInitialPlayer(name, classIdx) {
 function createNewRoom(code) {
   const room = {
     code: normalizeRoomCode(code || makeRoomCode()),
+    roomId: crypto.randomUUID?.() || Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-'),
     rev: 0,
     turnPhase: 'players',
     ts: Date.now(),
@@ -699,7 +708,7 @@ function fbStatusBadgeHtml() {
   if (!fbConfig?.databaseURL) return '<span class="text-[11px] text-slate-400">⚡ 같은 브라우저 즉시 실시간 모드</span>';
   if (pendingWrites.length) return '<span class="text-[11px] text-amber-200">저장 중…</span>';
   if (fbSyncStatus.state === 'err') {
-    return `<span class="text-[11px] text-rose-300 font-semibold">⚠️ ${fbSyncStatus.msg || 'DB 연결 오류'}</span>`;
+    return `<span class="text-[11px] text-rose-300 font-semibold">⚠️ ${escapeHtml(fbSyncStatus.msg || 'DB 연결 오류')}</span>`;
   }
   if (fbSyncStatus.state === 'ok') {
     return '<span class="text-[11px] text-emerald-300 font-semibold">🟢 실시간 DB 연결됨</span>';
@@ -794,6 +803,8 @@ function initBroadcast() {
       if (data.databaseURL !== (fbConfig?.databaseURL || '')) return;
       const incoming = hydrateRoom(data.state);
       const code = normalizeRoomCode(incoming.code);
+      // A delayed broadcast must not restore a deleted room or cross a reset.
+      if (fbConfig?.databaseURL && !sameRoomInstance(incoming, viewMode === 'lobby' ? lobbyPreviewRemote : state)) return;
       if (viewMode === 'lobby') {
         if (code === normalizeRoomCode(lobbyCodeDraft) && isRemoteNewer(incoming, lobbyPreviewRemote)) {
           lobbyPreviewRemote = incoming;
@@ -910,14 +921,29 @@ function stopLobbyPolling() {
   if (lobbyFbTimer) { clearInterval(lobbyFbTimer); lobbyFbTimer = null; }
 }
 
+// Older saves have no roomId. Preserve it as absent until the room is deleted.
+function sameRoomInstance(a, b) {
+  return !!a && !!b && a.code === b.code && a.roomId === b.roomId;
+}
+
+class RoomGone extends Error {
+  constructor() { super('기존 방이 삭제되었거나 새로 생성되었습니다. 방을 확인하고 다시 입장해 주세요.'); }
+}
+
 async function pollActiveRoomOnce() {
   if (!fbConfig?.databaseURL || !state || viewMode === 'lobby' || pendingWrites.length || roomBusy) return;
   const code = state.code, session = sessionVersion;
+  const poll = ++pollSequence;
   const prevStatus = fbSyncStatus.state;
   const res = await fetchRoomFromFirebase(code);
-  if (session !== sessionVersion || viewMode === 'lobby' || state?.code !== code || pendingWrites.length || roomBusy) return;
+  if (poll < lastAppliedPoll || session !== sessionVersion || viewMode === 'lobby' || state?.code !== code || pendingWrites.length || roomBusy) return;
+  lastAppliedPoll = poll;
   syncStatus(res.error);
-  if (res.ok && res.data && isRemoteNewer(res.data, state)) {
+  if (res.ok && !waitingForFirstRoom && !sameRoomInstance(res.data, state)) {
+    return showLobby(new RoomGone().message);
+  }
+  if (res.ok && res.data && (waitingForFirstRoom || isRemoteNewer(res.data, state))) {
+    waitingForFirstRoom = false;
     acceptRemote(res.data);
   } else if (fbSyncStatus.state !== prevStatus) render();
 }
@@ -931,13 +957,16 @@ async function pollLobbyPreviewOnce() {
   if (!fbConfig?.databaseURL || viewMode !== 'lobby' || isJoining || roomBusy) return;
   const code = normalizeRoomCode(lobbyCodeDraft);
   const session = sessionVersion;
+  const poll = ++pollSequence;
   const res = await fetchRoomFromFirebase(code);
-  if (session !== sessionVersion || viewMode !== 'lobby' || normalizeRoomCode(lobbyCodeDraft) !== code || isJoining || roomBusy) return;
+  if (poll < lastAppliedPoll || session !== sessionVersion || viewMode !== 'lobby' || normalizeRoomCode(lobbyCodeDraft) !== code || isJoining || roomBusy) return;
+  lastAppliedPoll = poll;
   const prevStatus = fbSyncStatus.state;
   syncStatus(res.error);
-  const changed = res.ok && (lobbyPreviewCode !== code || isRemoteNewer(res.data, lobbyPreviewRemote) ||
-    (res.data === null && lobbyPreviewRemote !== null));
+  const replaced = res.ok && lobbyPreviewRemote && !sameRoomInstance(res.data, lobbyPreviewRemote);
+  const changed = res.ok && (lobbyPreviewCode !== code || isRemoteNewer(res.data, lobbyPreviewRemote) || replaced);
   if (changed) {
+    if (replaced) lobbySelectedClassId = null;
     lobbyPreviewRemote = res.data;
     lobbyPreviewCode = code;
   }
@@ -955,6 +984,7 @@ function startLobbyPolling() {
 
 function clearRoomSession() {
   sessionVersion++;
+  waitingForFirstRoom = false;
   stopFbPolling();
   stopLobbyPolling();
   clearRoomUndo();
@@ -978,11 +1008,16 @@ async function leaveToLobby() {
       roomBusy = false;
     }
   }
+  if (viewMode !== 'lobby') showLobby();
+}
+
+function showLobby(message='') {
   if (state?.code) lobbyCodeDraft = normalizeRoomCode(state.code);
   clearRoomSession();
   state = null;
   myPlayerId = null;
-  lobbyJoinErr = lobbySecretErr = lobbySecretDraft = '';
+  lobbyJoinErr = message;
+  lobbySecretErr = lobbySecretDraft = '';
   lobbySelectedClassId = null;
   lobbySecretOpen = false;
   viewMode = 'lobby';
@@ -1008,7 +1043,7 @@ function applyRoomChange(current, change) {
   const conflict = () => {
     throw new Error('다른 기기에서 방이 변경됐습니다. 최신 상태에서 다시 시도해 주세요.');
   };
-  if (!current || !before) conflict();
+  if (!sameRoomInstance(current, before)) throw new RoomGone();
   if (current.rev === before.rev && sameValue({...current, ts:before.ts}, before)) return copyRoom(after);
   // Only reapply an independent player's input in the same, still-open turn.
   // Settlement, bag transfers, shared skill spending and other cross-player
@@ -1053,6 +1088,7 @@ async function drainRoomWrites() {
       }
     } catch (error) {
       pendingWrites.length = 0;
+      if (error instanceof RoomGone) return showLobby(error.message);
       writeFailure = '저장 미확인 · ' + error.message;
       syncStatus();
       clearRoomUndo();
@@ -2138,33 +2174,44 @@ function refreshLobbyChoices() {
   if (choices) choices.innerHTML = renderLobbyChoices();
 }
 
+function findPlayerByNick(room, nick) {
+  const key = nick.trim().toLowerCase();
+  return key && room?.players.find(p => p.name.trim().toLowerCase() === key);
+}
+
 function renderLobbyChoices() {
   const previewRoom = getLobbyPreviewRoom(lobbyCodeDraft);
   const players = previewRoom?.players || [];
-  const nickTrim = lobbyNickDraft.trim();
-  const existing = nickTrim ? players.find(p => (p.name || '').trim().toLowerCase() === nickTrim.toLowerCase()) : null;
-  const existingCls = existing ? CLASSES.find(c => c.id === existing.classId) : null;
+  const existing = findPlayerByNick(previewRoom, lobbyNickDraft);
+  const error = lobbyJoinErr ? `<div role="alert" class="px-3 py-2 rounded-xl bg-rose-500/15 border border-rose-400/50 text-rose-200 text-xs font-bold text-center">⚠️ ${escapeHtml(lobbyJoinErr)}</div>` : '';
+  if (existing) {
+    const cls = CLASSES.find(c => c.id === existing.classId);
+    return `
+      <div class="p-3 rounded-xl bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 space-y-2">
+        <div class="text-sm font-bold break-all">${escapeHtml(existing.name)} · ${cls?.name || '-'} · HP ${escapeHtml(existing.hp)}/${escapeHtml(existing.maxHp)}</div>
+        <div class="text-xs">기존 진행 상태로 돌아갑니다. 새 캐릭터를 만들려면 닉네임을 바꿔 주세요.</div>
+        <button id="rejoinPlayer" class="btn btn-green w-full justify-center py-3" ${isJoining?'disabled':''} onclick="enterRole('phone')">기존 캐릭터로 재입장</button>
+      </div>${error}`;
+  }
   const takenMap = {};
   players.forEach(p => { takenMap[p.classId] = p.name; });
 
   return `
-      ${existing ? `
-      <div class="px-3 py-2 rounded-xl bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 text-xs font-bold flex items-center justify-between gap-2">
-        <span>✅ 기존 캐릭터 재입장: ${existing.name} (${existingCls?.name || '-'})</span>
-        <span class="text-[11px] font-normal opacity-85">바로 입장 가능</span>
-      </div>` : ''}
-
+      ${players.length ? `<details class="panel-2 p-3 text-xs text-slate-300">
+        <summary class="cursor-pointer text-amber-200 font-semibold">등록 캐릭터 ${players.length}명 · 재입장 안내</summary>
+        <p class="my-2">게임을 닫아도 캐릭터는 남습니다. 내 닉네임을 그대로 입력하면 직업을 다시 선택하지 않고 입장할 수 있습니다.</p>
+        ${players.map(p => `<div class="flex gap-2 py-1"><span class="shrink-0 text-slate-400">${CLASSES.find(c => c.id === p.classId)?.name || '-'}</span><span class="break-all select-all whitespace-pre-wrap">${escapeHtml(p.name)}</span></div>`).join('')}
+      </details>` : ''}
       <div class="space-y-2">
         <div class="flex items-center justify-between text-xs">
-          <span class="font-bold text-slate-200">직업 선택 <span class="text-slate-400 font-normal">(방 인원 ${players.length}/10 · 중복 불가)</span></span>
-          ${lobbySelectedClassId && !existing ? `<span class="text-amber-300 font-bold">선택: ${CLASSES.find(c=>c.id===lobbySelectedClassId)?.name || ''}</span>` : ''}
+          <span class="font-bold text-slate-200">직업 선택 <span class="text-slate-400 font-normal">(등록 ${players.length}/10 · 중복 불가)</span></span>
+          ${lobbySelectedClassId ? `<span class="text-amber-300 font-bold">선택: ${CLASSES.find(c=>c.id===lobbySelectedClassId)?.name || ''}</span>` : ''}
         </div>
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 max-h-[340px] overflow-y-auto pr-1">
           ${CLASSES.map(c => {
             const owner = takenMap[c.id];
-            const isMineExisting = existing && existing.classId === c.id;
-            const isLocked = !!owner && !isMineExisting;
-            const isSelected = isMineExisting || (!existing && lobbySelectedClassId === c.id);
+            const isLocked = !!owner;
+            const isSelected = lobbySelectedClassId === c.id;
             return `
             <button type="button" ${isLocked ? 'disabled' : ''} onclick="selectLobbyClass('${c.id}')" class="text-left rounded-xl p-2.5 border transition ${
               isLocked
@@ -2178,13 +2225,14 @@ function renderLobbyChoices() {
                 <span class="text-[9px] px-1 py-0.5 rounded bg-slate-800 text-slate-300 shrink-0">${c.role}</span>
               </div>
               <div class="text-[10px] text-slate-400 mt-1 line-clamp-2 leading-snug">${c.gimmick}</div>
-              ${isLocked ? `<div class="mt-1.5 text-[10px] font-bold text-rose-300">선택됨 (${owner})</div>` : isMineExisting ? `<div class="mt-1.5 text-[10px] font-bold text-emerald-300">내 직업</div>` : isSelected ? `<div class="mt-1.5 text-[10px] font-bold text-amber-300">✓ 선택됨</div>` : `<div class="mt-1.5 text-[10px] text-emerald-400/80">선택 가능</div>`}
+              ${isLocked ? `<div class="mt-1.5 text-[10px] font-bold text-rose-300">선택됨 (${escapeHtml(owner)})</div>` : isSelected ? `<div class="mt-1.5 text-[10px] font-bold text-amber-300">✓ 선택됨</div>` : `<div class="mt-1.5 text-[10px] text-emerald-400/80">선택 가능</div>`}
             </button>`;
           }).join('')}
         </div>
       </div>
 
-      ${lobbyJoinErr ? `<div class="px-3 py-2 rounded-xl bg-rose-500/15 border border-rose-400/50 text-rose-200 text-xs font-bold text-center">⚠️ ${lobbyJoinErr}</div>` : ''}`;
+      ${error}
+      <button class="btn btn-green w-full justify-center py-3 text-base font-extrabold" ${isJoining?'disabled':''} onclick="enterRole('phone')">${isJoining ? '⏳ 방 정보 확인 중...' : '📱 플레이어 입장'}</button>`;
 }
 
 function renderLobby() {
@@ -2203,20 +2251,18 @@ function renderLobby() {
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
           <label class="text-xs text-slate-400 block mb-1">방 코드</label>
-          <input id="lobbyCode" value="${lobbyCodeDraft}" onchange="onLobbyFieldChange()" class="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-sm font-bold tracking-wider uppercase" placeholder="DICE-4821">
+          <input id="lobbyCode" value="${escapeHtml(lobbyCodeDraft)}" onchange="onLobbyFieldChange()" class="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-sm font-bold tracking-wider uppercase" placeholder="DICE-4821">
         </div>
         <div>
           <div class="flex items-center justify-between mb-1">
             <label class="text-xs text-slate-400">닉네임</label>
             <button type="button" class="text-[11px] text-amber-300 hover:underline" onclick="openRulesModal('classes')">직업 미리보기</button>
           </div>
-          <input id="lobbyNick" value="${lobbyNickDraft}" oninput="onLobbyFieldChange()" class="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-sm font-semibold" placeholder="예: 민수" onkeydown="if(event.key==='Enter')enterRole('phone')">
+          <input id="lobbyNick" value="${escapeHtml(lobbyNickDraft)}" oninput="onLobbyFieldChange()" class="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-sm font-semibold" placeholder="예: 민수" onkeydown="if(event.key==='Enter' && !event.isComposing)enterRole('phone')">
         </div>
       </div>
 
       <div id="lobbyChoices" class="space-y-4">${renderLobbyChoices()}</div>
-
-      <button class="btn btn-green w-full justify-center py-3 text-base font-extrabold" ${isJoining?'disabled':''} onclick="enterRole('phone')">${isJoining ? '⏳ 방 정보 확인 중...' : '📱 플레이어 입장'}</button>
 
       <div id="lobbyStatus" role="status" class="text-center">
         ${fbStatusBadgeHtml()}
@@ -2238,10 +2284,10 @@ function renderLobby() {
       ${lobbySecretOpen ? `
       <div class="panel-2 p-3 max-w-xs mx-auto space-y-2">
         <div class="flex gap-1.5">
-          <input id="lobbySecretCode" type="password" autocomplete="off" value="${lobbySecretDraft}" oninput="lobbySecretDraft=this.value;lobbySecretErr='';" class="flex-1 rounded-lg bg-slate-900 border border-white/15 px-2.5 py-1.5 text-xs tracking-widest uppercase" placeholder="접속 코드 입력" onkeydown="if(event.key==='Enter')unlockRoleByCode()">
+          <input id="lobbySecretCode" type="password" autocomplete="off" value="${escapeHtml(lobbySecretDraft)}" oninput="lobbySecretDraft=this.value;lobbySecretErr='';" class="flex-1 rounded-lg bg-slate-900 border border-white/15 px-2.5 py-1.5 text-xs tracking-widest uppercase" placeholder="접속 코드 입력" onkeydown="if(event.key==='Enter')unlockRoleByCode()">
           <button class="btn btn-primary text-xs py-1.5 px-3" onclick="unlockRoleByCode()">확인</button>
         </div>
-        ${lobbySecretErr ? `<div class="text-[11px] text-rose-400 font-semibold">${lobbySecretErr}</div>` : ''}
+        ${lobbySecretErr ? `<div class="text-[11px] text-rose-400 font-semibold">${escapeHtml(lobbySecretErr)}</div>` : ''}
       </div>` : ''}
     </div>
   </div>`;
@@ -2252,7 +2298,7 @@ function renderTopBar() {
   <div class="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-white/10">
     <div class="flex items-center gap-2 flex-wrap">
       <button class="btn text-xs py-1 px-2" onclick="leaveToLobby()">← 역할 변경</button>
-      <span class="px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-400/40 text-amber-200 text-xs font-bold tracking-wider">${state.code}</span>
+      <span class="px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-400/40 text-amber-200 text-xs font-bold tracking-wider">${escapeHtml(state.code)}</span>
       <span class="px-2.5 py-1 rounded-lg bg-slate-800 border border-white/10 text-xs font-bold tnum">제${state.region}지역 ${state.region}-${state.stage} · T${state.turn}</span>
       <span class="px-2.5 py-1 rounded-lg bg-yellow-500/15 border border-yellow-400/30 text-yellow-300 text-xs font-bold tnum">🪙 ${state.coins}C</span>
       <span class="px-2.5 py-1 rounded-lg bg-sky-500/15 border border-sky-400/30 text-sky-300 text-xs font-bold tnum">🛡 ${state.shield}</span>
@@ -2280,7 +2326,7 @@ function renderTvView(embedded=false) {
     <!-- Clean Read-Only TV Header -->
     <div class="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
       <div class="flex items-center gap-2 flex-wrap">
-        <span class="px-3 py-1 rounded-lg bg-amber-500/20 border border-amber-400/40 text-amber-200 text-xs font-black tracking-widest">${state.code}</span>
+        <span class="px-3 py-1 rounded-lg bg-amber-500/20 border border-amber-400/40 text-amber-200 text-xs font-black tracking-widest">${escapeHtml(state.code)}</span>
         <span class="px-2.5 py-1 rounded-lg bg-slate-800/90 border border-white/10 text-xs font-bold tnum">제${state.region}지역 ${state.region}-${state.stage} · 턴 ${state.turn}</span>
         <span class="px-2.5 py-1 rounded-lg bg-yellow-500/15 border border-yellow-400/30 text-yellow-300 text-xs font-bold tnum">🪙 ${state.coins}C</span>
         <span class="px-2.5 py-1 rounded-lg bg-sky-500/15 border border-sky-400/30 text-sky-300 text-xs font-bold tnum">🛡 보호막 ${state.shield}</span>
@@ -2302,11 +2348,11 @@ function renderTvView(embedded=false) {
       <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
         <div>
           <div class="flex items-center gap-2 flex-wrap">
-            <span class="text-xs font-bold px-2.5 py-0.5 rounded border ${b.accent||'bg-red-500/20 text-red-300 border-red-400/30'}">${b.icon||'🐉'} ${b.isBoss?'지역 보스':'일반 전투'}</span>
-            <span class="text-xs text-slate-300 font-medium">${b.regionName} · ${b.theme}</span>
+            <span class="text-xs font-bold px-2.5 py-0.5 rounded border ${escapeHtml(b.accent||'bg-red-500/20 text-red-300 border-red-400/30')}">${escapeHtml(b.icon||'🐉')} ${b.isBoss?'지역 보스':'일반 전투'}</span>
+            <span class="text-xs text-slate-300 font-medium">${escapeHtml(b.regionName)} · ${escapeHtml(b.theme)}</span>
           </div>
-          <h2 class="text-2xl md:text-3xl font-black mt-1 tracking-tight">${b.name} ${b.broken?'<span class="text-amber-400 text-lg">💥 브레이크!</span>':''}</h2>
-          <div class="text-xs text-slate-400 mt-0.5">${b.bossSub||''}${b.isBoss?` · <span class="text-amber-300 font-semibold">${b.gimmick}</span>`:''}</div>
+          <h2 class="text-2xl md:text-3xl font-black mt-1 tracking-tight">${escapeHtml(b.name)} ${b.broken?'<span class="text-amber-400 text-lg">💥 브레이크!</span>':''}</h2>
+          <div class="text-xs text-slate-400 mt-0.5">${escapeHtml(b.bossSub||'')}${b.isBoss?` · <span class="text-amber-300 font-semibold">${escapeHtml(b.gimmick)}</span>`:''}</div>
         </div>
         <div class="text-right tnum">
           <div class="text-3xl md:text-4xl font-black text-red-400">${b.hp.toLocaleString()}</div>
@@ -2347,8 +2393,8 @@ function renderTvView(embedded=false) {
 
       <div class="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
         <div class="px-3 py-1.5 rounded-xl flex-1 ${state.missionDone?'bg-emerald-500/15 border border-emerald-400/30 text-emerald-200':'bg-sky-500/10 border border-sky-400/25 text-sky-200'} flex flex-wrap items-center justify-between gap-2">
-          <span><b>협동 돌발 미션:</b> ${state.mission.text}</span>
-          <span class="font-semibold">${state.missionDone?'✅ 달성 완료!':`보상: ${state.mission.bonus}`}</span>
+          <span><b>협동 돌발 미션:</b> ${escapeHtml(state.mission.text)}</span>
+          <span class="font-semibold">${state.missionDone?'✅ 달성 완료!':`보상: ${escapeHtml(state.mission.bonus)}`}</span>
         </div>
         <div class="px-3 py-1.5 rounded-xl panel-2 text-slate-300">
           보스 상태이상: <b>${b.statuses.poison?`중독 ${b.statuses.poison} `:''}${b.statuses.bleed?`출혈 ${b.statuses.bleed}`:''}${!b.statuses.poison&&!b.statuses.bleed?'없음':''}</b>
@@ -2361,14 +2407,14 @@ function renderTvView(embedded=false) {
     <div class="panel p-4 border-amber-400/40 space-y-2">
       <div class="flex items-center justify-between"><h3 class="font-bold text-amber-300">🏆 제${state.region}지역 결산 칭호 &amp; 보너스 +40C</h3><span class="text-xs text-slate-400">유물 선택은 진행자 폰에서 진행</span></div>
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-        ${state.regionMvp.map(m => `<div class="panel-2 p-2.5 text-center"><div class="text-xs text-slate-400">${m.title}</div><div class="font-bold text-sm mt-0.5">${m.who}</div><div class="text-xs text-amber-300 tnum">${m.stat}</div></div>`).join('')}
+        ${state.regionMvp.map(m => `<div class="panel-2 p-2.5 text-center"><div class="text-xs text-slate-400">${escapeHtml(m.title)}</div><div class="font-bold text-sm mt-0.5">${escapeHtml(m.who)}</div><div class="text-xs text-amber-300 tnum">${escapeHtml(m.stat)}</div></div>`).join('')}
       </div>
     </div>` : ''}
 
     <!-- Party Grid (Read-Only Live Status) -->
     ${state.players.length === 0 ? `
     <div class="panel p-6 text-center border-amber-400/40 space-y-1.5">
-      <div class="text-lg md:text-2xl font-black text-amber-200">참가자 대기 중 · 방 코드 <span class="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 tracking-widest">${state.code}</span>로 입장하세요!</div>
+      <div class="text-lg md:text-2xl font-black text-amber-200">참가자 대기 중 · 방 코드 <span class="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 tracking-widest">${escapeHtml(state.code)}</span>로 입장하세요!</div>
       <div class="text-xs md:text-sm text-slate-300 font-semibold tnum">현재 0/10명 · 플레이어가 입장하면 보스 체력이 인원수에 맞춰 자동 조정됩니다.</div>
     </div>` : `
     <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
@@ -2378,7 +2424,7 @@ function renderTvView(embedded=false) {
         return `
         <div class="panel-2 p-2.5 ${!p.alive?'opacity-45 grayscale':''} ${p.ready&&p.alive?'border-emerald-400/45':''}">
           <div class="flex items-center justify-between gap-1">
-            <span class="font-bold text-sm truncate">${p.name}</span>
+            <span class="font-bold text-sm truncate">${escapeHtml(p.name)}</span>
             ${p.alive && p.ready ? '<span class="px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-bold shrink-0">완료</span>' : p.alive ? '<span class="w-2.5 h-2.5 rounded-full bg-slate-600 shrink-0"></span>' : '<span class="text-[10px] text-rose-400 font-bold">전투불능</span>'}
           </div>
           <div class="text-xs text-slate-400 truncate">${cls?.name||'-'}</div>
@@ -2398,7 +2444,7 @@ function renderTvView(embedded=false) {
 
     <!-- Recent Combat Log -->
     <div class="panel p-3 max-h-40 overflow-y-auto text-xs space-y-1 text-slate-300">
-      ${state.log.slice(0, 12).map(l => `<div class="border-b border-white/5 pb-1 last:border-0">${l}</div>`).join('')}
+      ${state.log.slice(0, 12).map(l => `<div class="border-b border-white/5 pb-1 last:border-0">${escapeHtml(l)}</div>`).join('')}
     </div>
   </div>`;
 }
@@ -2417,7 +2463,7 @@ function renderGmView(embedded=false) {
       <div class="flex items-center justify-between gap-2">
         <div class="flex items-center gap-1.5 flex-wrap">
           ${embedded ? `<span class="text-xs font-extrabold text-amber-300">🎛 GM 컨트롤러</span>` : `<button class="btn text-xs py-1 px-2" onclick="leaveToLobby()">⇄ 역할 변경</button>`}
-          <span class="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-200 text-xs font-bold tracking-wider">${state.code}</span>
+          <span class="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-200 text-xs font-bold tracking-wider">${escapeHtml(state.code)}</span>
           <span class="text-xs font-bold text-slate-300 tnum">${state.region}-${state.stage} · T${state.turn}</span>
         </div>
         <div class="flex gap-1">
@@ -2465,7 +2511,7 @@ function renderGmView(embedded=false) {
     <div class="panel p-3 border-amber-400/40 space-y-2">
       <div class="text-xs font-bold text-amber-300">🏆 유물 3택1 선택 (파티 합의 후 선택)</div>
       <div class="space-y-1.5">
-        ${state.relicChoices.map(rel => `<button class="panel-2 w-full p-2.5 text-left hover:border-amber-400/70 transition" onclick="pickRelic('${rel.id}')"><div class="font-bold text-xs text-amber-200">${rel.name}</div><div class="text-[11px] text-slate-400">${rel.desc}</div></button>`).join('')}
+        ${state.relicChoices.map(rel => `<button class="panel-2 w-full p-2.5 text-left hover:border-amber-400/70 transition" data-relic="${escapeHtml(rel.id)}" onclick="pickRelic(this.dataset.relic)"><div class="font-bold text-xs text-amber-200">${escapeHtml(rel.name)}</div><div class="text-[11px] text-slate-400">${escapeHtml(rel.desc)}</div></button>`).join('')}
       </div>
     </div>` : ''}
 
@@ -2507,19 +2553,19 @@ function renderGmView(embedded=false) {
           <div class="text-[11px] text-slate-400">개별 플레이어 빠른 조절</div>
           ${state.players.length ? state.players.map(p => `
             <div class="flex items-center justify-between gap-1 bg-slate-900/70 border border-white/10 rounded-lg px-2 py-1.5">
-              <span class="truncate font-semibold ${p.alive?'text-slate-200':'text-red-400 line-through'}">${p.name} <span class="text-[10px] text-slate-400 tnum">${p.hp}/${p.maxHp}</span></span>
+              <span class="truncate font-semibold ${p.alive?'text-slate-200':'text-red-400 line-through'}">${escapeHtml(p.name)} <span class="text-[10px] text-slate-400 tnum">${p.hp}/${p.maxHp}</span></span>
               <div class="flex gap-1 shrink-0 flex-wrap justify-end items-center">
-                <select class="bg-slate-950 border border-white/15 rounded px-1 py-0.5 text-[10px] text-amber-200" onchange="gmChangePlayerClass('${p.id}', this.value)">
+                <select class="bg-slate-950 border border-white/15 rounded px-1 py-0.5 text-[10px] text-amber-200" data-pid="${escapeHtml(p.id)}" onchange="gmChangePlayerClass(this.dataset.pid, this.value)">
                   ${CLASSES.map(c => {
                     const takenBy = state.players.find(x => x.id !== p.id && x.classId === c.id);
-                    return `<option value="${c.id}" ${c.id===p.classId?'selected':''} ${takenBy?'disabled':''}>${c.name}${takenBy?` (${takenBy.name})`:''}</option>`;
+                    return `<option value="${c.id}" ${c.id===p.classId?'selected':''} ${takenBy?'disabled':''}>${c.name}${takenBy?` (${escapeHtml(takenBy.name)})`:''}</option>`;
                   }).join('')}
                 </select>
-                <button class="px-1.5 py-0.5 rounded bg-red-500/20 text-red-200 text-[10px]" onclick="gmAdjustPlayerHp('${p.id}', -15)">-15</button>
-                <button class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-200 text-[10px]" onclick="gmAdjustPlayerHp('${p.id}', 15)">+15</button>
-                ${!p.alive ? `<button class="px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-200 text-[10px]" onclick="gmRevivePlayer('${p.id}')">부활</button>` : ''}
-                <button class="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-200 text-[10px]" onclick="gmCleansePlayer('${p.id}')">정화</button>
-                <button class="px-1.5 py-0.5 rounded bg-rose-600/25 text-rose-200 text-[10px]" onclick="requestRemovePlayer('${p.id}')" title="자리 제거">✕</button>
+                <button class="px-1.5 py-0.5 rounded bg-red-500/20 text-red-200 text-[10px]" data-pid="${escapeHtml(p.id)}" onclick="gmAdjustPlayerHp(this.dataset.pid, -15)">-15</button>
+                <button class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-200 text-[10px]" data-pid="${escapeHtml(p.id)}" onclick="gmAdjustPlayerHp(this.dataset.pid, 15)">+15</button>
+                ${!p.alive ? `<button class="px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-200 text-[10px]" data-pid="${escapeHtml(p.id)}" onclick="gmRevivePlayer(this.dataset.pid)">부활</button>` : ''}
+                <button class="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-200 text-[10px]" data-pid="${escapeHtml(p.id)}" onclick="gmCleansePlayer(this.dataset.pid)">정화</button>
+                <button class="px-1.5 py-0.5 rounded bg-rose-600/25 text-rose-200 text-[10px]" data-pid="${escapeHtml(p.id)}" onclick="requestRemovePlayer(this.dataset.pid)" title="자리 제거">✕</button>
               </div>
             </div>`).join('') : '<div class="text-[11px] text-slate-500 py-1">참가자가 없습니다.</div>'}
         </div>
@@ -2557,12 +2603,12 @@ function renderGmView(embedded=false) {
         </div>
         ${localBatchReport ? `
         <div class="panel-2 p-2.5 text-[11px] tnum space-y-1">
-          <div class="flex justify-between font-bold text-amber-300"><span>${localBatchReport.runs}판 (${localBatchReport.stageLabel})</span><span>승률 ${localBatchReport.winRate}%</span></div>
+          <div class="flex justify-between font-bold text-amber-300"><span>${localBatchReport.runs}판 (${escapeHtml(localBatchReport.stageLabel)})</span><span>승률 ${localBatchReport.winRate}%</span></div>
           <div>평균 ${localBatchReport.avgTurns}턴 (${localBatchReport.minTurns}~${localBatchReport.maxTurns}) · DPR ${localBatchReport.avgDpr} · 사망 ${localBatchReport.avgDead}명 · 페이즈 ${localBatchReport.phaseRate}%</div>
         </div>` : ''}
         ${localSimReport ? `
         <div class="panel-2 p-2.5 text-[11px] tnum space-y-1">
-          <div class="flex justify-between font-bold text-sky-300"><span>${localSimReport.stageLabel}</span><span>${localSimReport.result}</span></div>
+          <div class="flex justify-between font-bold text-sky-300"><span>${escapeHtml(localSimReport.stageLabel)}</span><span>${localSimReport.result}</span></div>
           <div>${localSimReport.turns}턴 · DPR ${localSimReport.avgDpr} · 피해 ${localSimReport.totalDmgTaken} · 사망 ${localSimReport.deadCnt}명 · 페이즈 ${localSimReport.phases}회</div>
         </div>` : ''}
       </div>` : ''}
@@ -2575,9 +2621,9 @@ function renderGmView(embedded=false) {
         <span class="text-[10px] text-slate-400">로비 → 특수 코드 입력</span>
       </div>
       <div class="grid grid-cols-3 gap-1.5">
-        <label class="space-y-0.5"><span class="text-[10px] text-slate-400">진행자(GM)</span><input id="cfgGmCode" value="${getAccessCodes().gm}" class="w-full rounded-lg bg-slate-900 border border-white/15 px-2 py-1 text-[11px] font-bold uppercase tracking-wider"></label>
-        <label class="space-y-0.5"><span class="text-[10px] text-slate-400">TV 관전</span><input id="cfgTvCode" value="${getAccessCodes().tv}" class="w-full rounded-lg bg-slate-900 border border-white/15 px-2 py-1 text-[11px] font-bold uppercase tracking-wider"></label>
-        <label class="space-y-0.5"><span class="text-[10px] text-slate-400">통합 테스트</span><input id="cfgTestCode" value="${getAccessCodes().test}" class="w-full rounded-lg bg-slate-900 border border-white/15 px-2 py-1 text-[11px] font-bold uppercase tracking-wider"></label>
+        <label class="space-y-0.5"><span class="text-[10px] text-slate-400">진행자(GM)</span><input id="cfgGmCode" value="${escapeHtml(getAccessCodes().gm)}" class="w-full rounded-lg bg-slate-900 border border-white/15 px-2 py-1 text-[11px] font-bold uppercase tracking-wider"></label>
+        <label class="space-y-0.5"><span class="text-[10px] text-slate-400">TV 관전</span><input id="cfgTvCode" value="${escapeHtml(getAccessCodes().tv)}" class="w-full rounded-lg bg-slate-900 border border-white/15 px-2 py-1 text-[11px] font-bold uppercase tracking-wider"></label>
+        <label class="space-y-0.5"><span class="text-[10px] text-slate-400">통합 테스트</span><input id="cfgTestCode" value="${escapeHtml(getAccessCodes().test)}" class="w-full rounded-lg bg-slate-900 border border-white/15 px-2 py-1 text-[11px] font-bold uppercase tracking-wider"></label>
       </div>
       <button class="btn btn-amber w-full justify-center py-1.5 text-[11px]" onclick="saveAccessCodes()">접속 코드 저장</button>
     </div>
@@ -2595,7 +2641,7 @@ function renderGmView(embedded=false) {
     <div role="status">${fbStatusBadgeHtml()}</div>
     <!-- Compact GM Log -->
     <div class="panel p-2.5 max-h-32 overflow-y-auto text-[11px] space-y-1 text-slate-300">
-      ${state.log.slice(0, 8).map(l => `<div class="border-b border-white/5 pb-1 last:border-0">${l}</div>`).join('')}
+      ${state.log.slice(0, 8).map(l => `<div class="border-b border-white/5 pb-1 last:border-0">${escapeHtml(l)}</div>`).join('')}
     </div>
   </div>`;
 }
@@ -2620,8 +2666,8 @@ function renderPhoneView(embedded=false) {
       <div class="flex items-center justify-between gap-2">
         ${viewMode === 'split' ? `
           <select onchange="myPlayerId=this.value;selectedDieIdx=null;render()" class="bg-slate-900 border border-white/15 rounded-lg px-2.5 py-1.5 text-sm font-bold flex-1">
-            ${state.players.map(pl => `<option value="${pl.id}" ${pl.id===p.id?'selected':''}>${pl.name} (${CLASSES.find(c=>c.id===pl.classId)?.name})</option>`).join('')}
-          </select>` : `<div class="text-sm font-bold truncate">${p.name} (${cls?.name})</div>`}
+            ${state.players.map(pl => `<option value="${escapeHtml(pl.id)}" ${pl.id===p.id?'selected':''}>${escapeHtml(pl.name)} (${CLASSES.find(c=>c.id===pl.classId)?.name})</option>`).join('')}
+          </select>` : `<div class="text-sm font-bold truncate">${escapeHtml(p.name)} (${cls?.name})</div>`}
         <div class="text-right tnum">
           <div class="text-sm font-extrabold text-emerald-400">${p.hp} / ${p.maxHp} HP</div>
           <div class="text-[11px] text-slate-400">인벤 ${usedSlots}/6칸</div>
@@ -2712,19 +2758,19 @@ function renderCardTile(c, isClass) {
   const slot = getCardSlots(c);
   return `
   <div class="${rarityClass(c.rarity)} rounded-xl p-2.5 text-left transition ${done?'opacity-40':''} flex flex-col justify-between gap-1">
-    <button type="button" class="text-left w-full active:scale-95 transition" onclick="tryUseCard('${c.uid}', ${isClass})">
+    <button type="button" class="text-left w-full active:scale-95 transition" data-uid="${escapeHtml(c.uid)}" onclick="tryUseCard(this.dataset.uid, ${isClass})">
       <div class="flex items-center justify-between gap-1 text-[11px]">
         <span class="font-bold ${c.rarity===3?'text-amber-300':c.rarity===2?'text-sky-300':c.rarity===0?'text-purple-300':'text-slate-300'}">${rarityStars(c.rarity)}</span>
         <span class="text-slate-400 tnum">${c.enhanced?'[E] ':''}${slot}칸</span>
       </div>
-      <div class="font-bold text-sm mt-0.5 truncate">${c.name}</div>
-      <div class="text-[11px] text-amber-200/90 mt-0.5">${fmtReq(c)}${c.req?.countdown?` (${c.countdownProg||0})`:''}</div>
-      <div class="text-[11px] text-slate-300 mt-1 leading-snug">${c.enhanced && c.eDesc ? c.eDesc : c.desc}</div>
+      <div class="font-bold text-sm mt-0.5 truncate">${escapeHtml(c.name)}</div>
+      <div class="text-[11px] text-amber-200/90 mt-0.5">${escapeHtml(fmtReq(c))}${c.req?.countdown?` (${c.countdownProg||0})`:''}</div>
+      <div class="text-[11px] text-slate-300 mt-1 leading-snug">${escapeHtml(c.enhanced && c.eDesc ? c.eDesc : c.desc)}</div>
     </button>
     <div class="flex justify-end pt-1 border-t border-white/10">
       ${isClass
         ? `<span class="text-[9px] text-purple-300/80 font-semibold">직업 귀속</span>`
-        : `<button type="button" class="text-[10px] text-slate-300 hover:text-amber-300 transition" onclick="event.stopPropagation();unequipToBag('${c.uid}')">🎒 가방으로</button>`}
+        : `<button type="button" class="text-[10px] text-slate-300 hover:text-amber-300 transition" data-uid="${escapeHtml(c.uid)}" onclick="event.stopPropagation();unequipToBag(this.dataset.uid)">🎒 가방으로</button>`}
     </div>
   </div>`;
 }
@@ -2799,13 +2845,13 @@ function openConfirmModal(title, message, confirmLabel, onConfirm) {
   <div data-room-action class="modal-bg" onclick="if(event.target===this)closeModal()">
     <div class="modal-box max-w-md space-y-4 border border-amber-400/40">
       <div class="flex items-center justify-between">
-        <h3 class="text-base font-extrabold text-amber-300">⚠️ ${title}</h3>
+        <h3 class="text-base font-extrabold text-amber-300">⚠️ ${escapeHtml(title)}</h3>
         <button class="btn text-xs py-1 px-2" onclick="closeModal()">닫기</button>
       </div>
-      <div class="text-sm text-slate-200 leading-relaxed whitespace-pre-line">${message}</div>
+      <div class="text-sm text-slate-200 leading-relaxed whitespace-pre-line">${escapeHtml(message)}</div>
       <div class="flex justify-end gap-2 pt-2 border-t border-white/10">
         <button class="btn text-xs" onclick="closeModal()">취소</button>
-        <button class="btn btn-red text-xs" onclick="runConfirmedAction()">${confirmLabel || '확인'}</button>
+        <button class="btn btn-red text-xs" onclick="runConfirmedAction()">${escapeHtml(confirmLabel || '확인')}</button>
       </div>
     </div>
   </div>`;
@@ -2908,9 +2954,12 @@ async function withRoomLock(work) {
   const modal = document.getElementById('modalRoot');
   app.inert = modal.inert = true;
   try {
+    const session = sessionVersion;
     await flushRoomWrites();
+    if (session !== sessionVersion) return;
     await work();
   } catch (error) {
+    if (error instanceof RoomGone) return showLobby(error.message);
     writeFailure = error.message;
     syncStatus();
     toast(error.message, 'err');
@@ -2967,10 +3016,13 @@ function performFullRoomReset() {
   const code = state.code;
   return withRoomLock(async () => {
     const empty = createNewRoom(code);
+    if (state.roomId) empty.roomId = state.roomId;
+    else delete empty.roomId;
     if (state.accessCodes) empty.accessCodes = state.accessCodes;
     if (fbConfig?.databaseURL) {
       const result = await transactRoom(code, current => {
-        if (!current || current.rev !== state.rev) throw new Error('방이 변경되었습니다. 최신 상태를 확인하고 다시 초기화해 주세요.');
+        if (!sameRoomInstance(current, state)) throw new RoomGone();
+        if (current.rev !== state.rev) throw new Error('방이 변경되었습니다. 최신 상태를 확인하고 다시 초기화해 주세요.');
         return empty;
       });
       state = result.room;
@@ -3441,7 +3493,7 @@ function renderRulesModal() {
       <div class="flex flex-wrap gap-1.5 border-b border-white/10 pb-2">
         ${tabs.map(([id, label]) => `<button class="btn text-xs py-1 px-2.5 ${rulesTab===id?'btn-primary':''}" onclick="setRulesTab('${id}')">${label}</button>`).join('')}
       </div>
-      <input type="text" value="${rulesQuery}" oninput="setRulesQuery(this.value)" placeholder="키워드 검색 (예: 빙결, 저격수, 부활, 강화)..." class="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-1.5 text-xs">
+      <input type="text" value="${escapeHtml(rulesQuery)}" oninput="setRulesQuery(this.value)" placeholder="키워드 검색 (예: 빙결, 저격수, 부활, 강화)..." class="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-1.5 text-xs">
       <div id="rulesBody" class="max-h-[58vh] overflow-y-auto pr-1">${buildRulesBody()}</div>
     </div>
   </div>`;
@@ -3470,14 +3522,14 @@ function showShopModal() {
         ${state.shop.items.map((it, idx) => `
           <div class="${rarityClass(it.card.rarity)} rounded-xl p-3 space-y-2 ${it.sold?'opacity-40':''}">
             <div class="flex justify-between text-xs"><span class="font-bold">${rarityStars(it.card.rarity)} · ${it.card.type} · ${getCardSlots(it.card)}칸</span><span class="font-bold text-yellow-300 tnum">${it.price}C</span></div>
-            <div class="font-bold">${it.card.name} <span class="text-xs text-slate-300">(${fmtReq(it.card)})</span></div>
-            <div class="text-xs text-slate-300">${it.card.desc}</div>
+            <div class="font-bold">${escapeHtml(it.card.name)} <span class="text-xs text-slate-300">(${escapeHtml(fmtReq(it.card))})</span></div>
+            <div class="text-xs text-slate-300">${escapeHtml(it.card.desc)}</div>
             ${!it.sold ? `
             <div class="flex flex-wrap gap-1.5 pt-1">
               <button class="btn btn-primary text-xs py-1 px-2" onclick="buyShopItem(${idx}, 'bag')">가방 넣기</button>
               <select class="bg-slate-900 border border-white/15 rounded-lg text-xs px-1.5" onchange="if(this.value)buyShopItem(${idx}, this.value)">
                 <option value="">파티원 배분...</option>
-                ${state.players.map(p=>`<option value="${p.id}">${p.name} (${p.inv.reduce((s,c)=>s+getCardSlots(c),0)}/6)</option>`).join('')}
+                ${state.players.map(p=>`<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)} (${p.inv.reduce((s,c)=>s+getCardSlots(c),0)}/6)</option>`).join('')}
               </select>
             </div>` : '<div class="text-xs text-emerald-300 font-bold">구매 완료</div>'}
           </div>`).join('')}
@@ -3551,13 +3603,13 @@ function openBagModal() {
   <div data-room-action class="modal-bg" onclick="if(event.target===this)closeModal()">
     <div class="modal-box space-y-3">
       <div class="flex items-center justify-between">
-        <div><h3 class="text-lg font-extrabold">🎒 파티 공용 가방 (${state.bag.length}/${getBagMax()})</h3><div class="text-xs text-slate-400">현재 대상: ${p.name} (${used}/6칸) · <span class="text-amber-300">배분 전 보관함 · 장착 후 본인 전속(공유/대여 불가)</span></div></div>
+        <div><h3 class="text-lg font-extrabold">🎒 파티 공용 가방 (${state.bag.length}/${getBagMax()})</h3><div class="text-xs text-slate-400">현재 대상: ${escapeHtml(p.name)} (${used}/6칸) · <span class="text-amber-300">배분 전 보관함 · 장착 후 본인 전속(공유/대여 불가)</span></div></div>
         <button class="btn text-xs" onclick="closeModal()">닫기</button>
       </div>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
         ${state.bag.length ? state.bag.map((c,i) => `
           <div class="${rarityClass(c.rarity)} rounded-xl p-2.5 flex items-center justify-between gap-2">
-            <div><div class="font-bold text-sm">${c.name} <span class="text-xs text-slate-400">${rarityStars(c.rarity)} · ${getCardSlots(c)}칸</span></div><div class="text-xs text-slate-300">${c.desc}</div></div>
+            <div><div class="font-bold text-sm">${escapeHtml(c.name)} <span class="text-xs text-slate-400">${rarityStars(c.rarity)} · ${getCardSlots(c)}칸</span></div><div class="text-xs text-slate-300">${escapeHtml(c.desc)}</div></div>
             <div class="flex gap-1">
               <button class="btn btn-primary text-xs py-1 px-2" onclick="equipFromBag(${i})">장착</button>
               <button class="btn btn-amber text-xs py-1 px-2" onclick="sellFromBag(${i})">판매</button>
@@ -3643,10 +3695,15 @@ function openFbModal() {
       </div>
       <div class="space-y-2">
         <label class="text-xs text-slate-400">Database URL</label>
-        <input id="fbDbUrl" value="${fbConfig?.databaseURL||''}" placeholder="https://my-dice-rpg-default-rtdb.firebaseio.com" class="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-xs">
+        <input id="fbDbUrl" value="${escapeHtml(fbConfig?.databaseURL||'')}" placeholder="https://my-dice-rpg-default-rtdb.firebaseio.com" class="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-xs">
         <label class="text-xs text-slate-400">Project ID (선택)</label>
-        <input id="fbProj" value="${fbConfig?.projectId||''}" placeholder="my-dice-rpg" class="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-xs">
+        <input id="fbProj" value="${escapeHtml(fbConfig?.projectId||'')}" placeholder="my-dice-rpg" class="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2 text-xs">
       </div>
+      ${fbConfig?.databaseURL?.replace(/\/+$/, '') === DEFAULT_FIREBASE_CONFIG.databaseURL.replace(/\/+$/, '') ? `
+      <div class="panel-2 p-3 text-xs space-y-1">
+        <a class="text-rose-300 font-bold underline" href="./admin.html" target="_blank" rel="noopener noreferrer">DB 전체 초기화 · 관리자 전용 ↗</a>
+        <p class="text-slate-400">기본 Firebase의 모든 방을 백업하고 삭제합니다. Firebase 관리자 로그인이 필요합니다.</p>
+      </div>` : ''}
       <div class="flex flex-wrap gap-2 justify-between items-center pt-1 border-t border-white/10">
         <div class="flex gap-1.5 flex-wrap">
           <button class="btn text-xs" onclick="closeModal();requestLocalDeviceReset(false)">↻ 내 기기 초기화</button>
@@ -3731,6 +3788,7 @@ async function enterRole(role, specialCode=null) {
   if (viewMode !== 'lobby' || isJoining || roomBusy) return;
   const code = normalizeRoomCode(document.getElementById('lobbyCode')?.value || lobbyCodeDraft);
   const nick = (document.getElementById('lobbyNick')?.value || lobbyNickDraft || '').trim();
+  const returning = role === 'phone' && findPlayerByNick(getLobbyPreviewRoom(code), nick);
   const classId = lobbySelectedClassId;
   lobbyCodeDraft = code;
   lobbyNickDraft = nick;
@@ -3748,8 +3806,14 @@ async function enterRole(role, specialCode=null) {
   render();
   let playerId = null;
   const join = (current, attempt) => {
+    // A failed conditional join must never create a room on its retry.
+    const previous = lobbyPreviewCode === code && lobbyPreviewRemote;
     lobbyPreviewRemote = current && copyRoom(current);
     lobbyPreviewCode = code;
+    if (fbConfig?.databaseURL && previous && !sameRoomInstance(previous, current)) {
+      lobbySelectedClassId = null;
+      throw new RoomGone();
+    }
     if (specialCode !== null) {
       const codes = getAccessCodes(current);
       const matched = specialCode === codes.gm ? 'gm' : specialCode === codes.tv ? 'tv' : specialCode === codes.test ? 'split' : null;
@@ -3759,7 +3823,11 @@ async function enterRole(role, specialCode=null) {
     if (role === 'tv' || (current && role !== 'phone')) return null;
     const room = current || createNewRoom(code);
     if (role !== 'phone') return room;
-    const existing = room.players.find(p => p.name.trim().toLowerCase() === nick.toLowerCase());
+    const existing = findPlayerByNick(room, nick);
+    if (returning && returning.id !== existing?.id) {
+      lobbySelectedClassId = null;
+      throw new Error('기존 캐릭터가 변경되었거나 삭제되었습니다. 명단을 다시 확인해 주세요.');
+    }
     if (existing) {
       if (attempt) throw new Error('방금 등록된 닉네임입니다. 이름을 확인해 주세요.');
       playerId = existing.id;
@@ -3790,6 +3858,7 @@ async function enterRole(role, specialCode=null) {
       if (written) { room.rev = (room.rev || 0) + 1; room.ts = Date.now(); }
     }
     clearRoomSession();
+    waitingForFirstRoom = role === 'tv' && !room;
     state = hydrateRoom(room || createNewRoom(code));
     viewMode = role;
     myPlayerId = role === 'phone' ? playerId : state.players[0]?.id || null;
