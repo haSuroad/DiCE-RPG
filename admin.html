@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src https://identitytoolkit.googleapis.com https://dice-rpg-6199f-default-rtdb.asia-southeast1.firebasedatabase.app; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <title>DB 전체 초기화 · DiCE RPG</title>
+  <style>
+    * { box-sizing:border-box }
+    body { margin:0; color:#f1f5f9; background:#090e1e; font:16px/1.55 system-ui,sans-serif; word-break:keep-all; overflow-wrap:anywhere; color-scheme:dark }
+    main { max-width:550px; margin:auto; padding:32px 18px }
+    h1 { font-size:1.6rem; margin:20px 0 4px }
+    h2 { font-size:1.1rem; margin:0 0 10px }
+    p,details { margin:10px 0; color:#bccbe0; font-size:.9rem }
+    a,summary,strong { color:#fcd47d }
+    section, form { background:#131e34; border:1px solid #2e405b; border-radius:16px; padding:20px; margin:16px 0 }
+    button,input { font:inherit; width:100%; min-height:46px; border-radius:9px; padding:9px 12px; border:1px solid #415373 }
+    input { margin:5px 0 14px; background:#0b1325; color:white }
+    label { display:block; font-size:.9rem; font-weight:600 }
+    button,summary { cursor:pointer; font-weight:700 }
+    button { background:#ffcf7a; color:#1d2433; border:0 }
+    button:disabled { opacity:.4; cursor:default }
+    button:focus-visible,input:focus-visible { outline:3px solid #7dd3fc; outline-offset:2px }
+    #reset { background:#fe8191; margin-bottom:8px }
+    #cancel { color:white; background:#30415a }
+    #status { color:#9febd5 }
+    #status[data-error="true"] { color:#ffabb8 }
+    #phrase { user-select:none }
+    ol { padding-left:20px }
+  </style>
+  <script defer src="./admin.js"></script>
+</head>
+<body>
+<main>
+  <a href="./index.html">← DiCE RPG 로비</a>
+  <h1>DB 전체 초기화</h1>
+  <p>기본 프로젝트 <strong>dice-rpg-6199f</strong>의 <strong>/rooms</strong>에 저장된 모든 방과 캐릭터, 전투 기록, 방별 접속 코드를 삭제합니다. 관리자 계정과 기기에 저장된 오프라인 게임은 유지됩니다.</p>
+  <p>진행 중인 게임을 먼저 종료해 주세요. 한 방만 다시 시작하려면 GM 화면의 ‘시뮬레이터 &amp; 디버그 → 방 전체 초기화’를 이용하세요.</p>
+  <p id="status" role="status" aria-live="polite"></p>
+  <form id="login" autocomplete="off">
+    <h2>Firebase 관리자 확인</h2>
+    <label>프로젝트 웹 API 키<input id="apiKey" required autocapitalize="none" spellcheck="false" placeholder="Firebase 프로젝트 설정의 웹 API 키"></label>
+    <label>관리자 이메일<input id="email" type="email" required autocomplete="username"></label>
+    <label>Firebase Authentication 비밀번호<input id="password" type="password" required autocomplete="current-password"></label>
+    <button id="loginButton" disabled>로그인하고 삭제 범위 확인</button>
+    <p>GM 코드는 사용할 수 없습니다. 관리용 Firebase 계정을 사용하세요.</p>
+    <details>
+      <summary>처음 설정하는 경우</summary>
+      <ol>
+        <li>프로젝트 소유자가 Firebase Authentication에서 이메일 및 비밀번호 로그인을 켜고 관리용 사용자를 만듭니다.</li>
+        <li>Realtime Database에 저장소의 관리자 보안 규칙을 적용하고 <code>/admins/사용자UID</code>를 불리언 <code>true</code>로 등록합니다.</li>
+        <li>프로젝트 설정에서 웹 API 키를 확인합니다. 서비스 계정 키를 입력하지 마세요.</li>
+      </ol>
+      <a href="https://github.com/raider0205/DiCE-RPG/blob/main/ADMIN.md" target="_blank" rel="noopener noreferrer">설정 및 백업 복원 안내 ↗</a>
+    </details>
+  </form>
+  <section id="review" hidden>
+    <h2 id="summary"></h2>
+    <p>백업에는 닉네임과 방 접속 코드가 포함됩니다. 파일을 안전한 곳에 보관하세요.</p>
+    <button id="backup">1. 전체 방 JSON 백업 받기</button>
+    <p>다운로드가 완료되면 아래에 <strong id="phrase"></strong>를 입력하세요. 이 작업은 게임에서 되돌릴 수 없습니다.</p>
+    <label>삭제 확인 문구<input id="confirmation" autocomplete="off" disabled></label>
+    <button id="reset" disabled>2. 모든 방 영구 삭제</button>
+    <button id="cancel">취소하고 로그아웃</button>
+  </section>
+  <noscript>JavaScript를 켜야 관리자 도구를 사용할 수 있습니다.</noscript>
+</main>
+</body>
+</html>
